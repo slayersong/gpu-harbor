@@ -1,0 +1,158 @@
+'use strict';
+const $ = (s, root=document) => root.querySelector(s);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const date = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '尚未使用';
+const relative = ts => !ts ? '尚未使用' : Date.now()/1000-ts < 60 ? '刚刚' : Date.now()/1000-ts < 3600 ? Math.floor((Date.now()/1000-ts)/60)+' 分钟前' : date(ts);
+const gb = n => n == null ? '—' : (n/1024**3).toFixed(1);
+const num = (n, digits=0) => n == null ? '—' : Number(n).toLocaleString('zh-CN',{maximumFractionDigits:digits});
+const statusNames={ready:'运行中',stopped:'已暂停',starting:'启动中',stopping:'停止中'};
+const pageNames={overview:'总览',resources:'GPU 资源',models:'模型服务',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南'};
+const actionNames={start:'启动服务',stop:'暂停服务',assign:'分配 GPU'};
+let csrf='', data=null, logs={calls:[],audit:[]}, refreshing=false, toastTimer, newKey='';
+const content=$('#content'), modal=$('#modal');
+const currentPage=()=>pageNames[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
+const tag=(text,kind='')=>`<span class="tag ${kind}">${esc(text)}</span>`;
+const pill=model=>tag(statusNames[model.state]||model.state,model.state==='ready'?'':model.state==='stopped'?'neutral':'warning');
+const iconLogo=m=>`<div class="model-logo ${m.color==='violet'?'violet':''}">${m.color==='violet'?'✦':'⬡'}</div>`;
+const empty=(title,subtitle,icon='◇')=>`<div class="empty"><span class="empty-icon">${icon}</span><strong>${esc(title)}</strong><p>${esc(subtitle)}</p></div>`;
+
+async function api(path, options={}){
+ const response=await fetch(path,{...options,headers:{'Content-Type':'application/json','X-Harbor-Client':'console',...(csrf?{'X-CSRF-Token':csrf}:{}),...options.headers}});
+ const value=await response.json().catch(()=>({detail:'服务返回了无效响应'}));
+ if(!response.ok){
+  if(response.status===401 && path!=='/api/login') showLogin();
+  throw new Error(typeof value.detail==='string'?value.detail:response.status===422?'请检查表单字段及数值范围':'请求失败');
+ }
+ return value;
+}
+const post=(path,body={})=>api(path,{method:'POST',body:JSON.stringify(body)});
+function toast(message,error=false){const el=$('#toast');el.textContent=message;el.className='visible'+(error?' error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.className='',4500)}
+function showLogin(){$('#workspace').hidden=true;$('#login-screen').hidden=false;csrf='';data=null;modal.close();newKey=''}
+function showWorkspace(){$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取服务器状态…</div>';refresh()}
+function heading(kicker,title,subtitle,actions=''){return `<div class="page-heading"><div><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="heading-actions">${actions}</div></div>`}
+function panel(title,index,body,extra=''){return `<section class="panel"><div class="panel-head"><div class="panel-title"><span class="index">${index}</span><h2>${esc(title)}</h2></div>${extra}</div>${body}</section>`}
+function modelById(id){return data?.cluster.models.find(m=>m.id===id)}
+function gpuCard(g){
+ const used=g.memory_used_mib, total=g.memory_total_mib, pct=used!=null&&total?Math.min(100,used/total*100):0;
+ return `<div class="gpu-card"><div class="gpu-illustration"><div class="gpu-board"><span class="fan">✣</span><span class="fan">✣</span></div></div><div class="gpu-info"><div class="gpu-header"><h3>${esc(g.name.replace('NVIDIA ','').replace(' Server Edition',''))}</h3>${tag(data.cluster.migs.some(m=>m.parent===g.uuid)?'MIG ENABLED':'FULL GPU')}</div><div class="serial">${esc(g.uuid)}</div><div class="memory-track"><i style="width:${pct}%"></i></div><div class="memory-caption"><span>显存实际占用</span><span>${used==null?'—':num(used/1024,2)} / ${num(total/1024,1)} GiB</span></div></div></div><div class="gpu-measures"><div><label>GPU 利用率</label>${g.utilization==null?'N/A':num(g.utilization)+'%'}${g.utilization==null?'<span class="muted" style="font-size:9px"> · MIG 模式不可用</span>':''}</div><div><label>温度</label>${num(g.temperature)}<span class="muted"> °C</span></div><div><label>功耗</label>${num(g.power_w,1)}<span class="muted"> W</span></div></div>`;
+}
+function chart(){
+ const h=data.history;
+ if(h.length<2)return empty('正在积累监控采样','每 10 秒记录一次真实显存占用，至少两个采样后显示趋势。','⌁');
+ const max=Math.max(1,data.cluster.gpus.reduce((a,g)=>a+(g.memory_total_mib||0),0));
+ const start=h[0].ts,end=h.at(-1).ts, width=650,height=140;
+ const points=h.map(p=>[(p.ts-start)/Math.max(1,end-start)*width, height-Math.min(max,p.memory_used_mib)/max*(height-8)]);
+ const line=points.map(p=>p.join(',')).join(' ');
+ const area=`0,${height} ${line} ${width},${height}`;
+ const label=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+ return `<div class="chart-wrap"><div class="chart-legend"><span><i class="legend-square"></i>实际已用显存</span><span>单位 GiB · 最近一小时</span></div><svg class="chart-svg" viewBox="-38 -5 695 165" preserveAspectRatio="none" role="img" aria-label="服务器实际显存使用趋势"><defs><linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c5f7a3" stop-opacity=".2"/><stop offset="100%" stop-color="#c5f7a3" stop-opacity="0"/></linearGradient></defs>${[0,1,2,3].map(i=>`<line class="chart-grid" x1="0" x2="650" y1="${i*height/3}" y2="${i*height/3}"/><text class="chart-text" x="-34" y="${i*height/3+3}">${(max*(1-i/3)/1024).toFixed(0)}</text>`).join('')}<polygon points="${area}" fill="url(#area-fill)"/><polyline points="${line}" fill="none" stroke="#c5f7a3" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="chart-axis"><span>${label(start)}</span><span>${h.length} 个真实采样</span><span>${label(end)}</span></div></div>`;
+}
+function overview(){
+ const c=data.cluster, st=data.stats, active=data.clients.filter(u=>u.active), g=c.gpus[0];
+ const stats=[['GPU 资源',c.sampled_at?c.gpus.length:null,'张','物理 GPU · '+c.migs.length+' 个 MIG 实例','▦'],['已就绪模型',c.sampled_at?c.models.filter(m=>m.state==='ready').length:null,'/ '+c.models.length,'模型启停与推理状态','⬡'],['活跃用户',st.active_clients,'人','近 5 分钟有认证推理请求','♧'],['今日调用',st.total,'次','滚动 24 小时 · '+(st.failed||0)+' 次失败','↗']];
+ return heading('INFRASTRUCTURE OVERVIEW','算力，一目了然','连接 GPU、模型与每一次调用，掌握工作空间的实时状态。',tag('horde-gpu-lab')+'<button class="secondary" data-action="refresh">↻ 刷新状态</button>')+
+ `<div class="stats-grid">${stats.map((s,i)=>`<div class="stat"><div class="stat-label">${s[0]}<span class="stat-symbol">${s[4]}</span></div><div class="stat-value ${i===0?'mint-text':''}">${num(s[1])}<small>${s[2]}</small></div><div class="stat-note">${s[3]}</div></div>`).join('')}</div>`+
+ `<div class="two-columns">${panel('GPU 概况','01',g?gpuCard(g):empty('尚无 GPU 数据','连接成功后显示真实硬件信息。'),'<a class="text-button" href="#resources">管理资源 ↗</a>')}${panel('模型服务','02',c.models.length?c.models.map(m=>`<div class="model-summary">${iconLogo(m)}<div><strong>${esc(m.name)}</strong><small>${esc(m.publisher)} · ${esc(m.parameters)} · 1g.16gb</small></div>${pill(m)}</div>`).join(''):empty('正在读取模型','等待集群采样'),'<a class="text-button" href="#models">查看全部 ↗</a>')}</div>`+
+ `<div class="two-columns">${panel('显存使用趋势','03',chart(),tag('LIVE','neutral'))}${panel('用户活动','04',active.length?'<div class="activity-list">'+active.slice(0,5).map(u=>`<div class="activity-row"><span class="client-avatar">${esc(u.name.slice(0,2).toUpperCase())}</span><div><strong>${esc(u.name)}</strong><small>${u.calls_today} 次调用 / 24h</small></div><div class="end">${relative(u.last_seen)}<br><span class="mint-text">${u.inflight?'推理中':'最近活跃'}</span></div></div>`).join('')+'</div>':empty('还没有活跃用户','为 ComfyUI 创建专属密钥，首次推理请求会自动记录在这里。','♧'),'<a class="text-button" href="#clients">管理用户 ↗</a>')}</div>`+
+ `<div class="notice"><span>ⓘ</span><div>当前为私有实验环境。活跃用户按近 5 分钟认证推理请求计算；它不代表客户端保持连接，也不等于 GPU 独占用户数。</div></div>`;
+}
+function resources(){
+ const c=data.cluster,n=c.node,g=c.gpus[0];
+ return heading('RESOURCE INVENTORY','GPU 资源','查看物理设备、现有 MIG 分区与节点资源预留。',tag('真实硬件数据'))+
+ `<div class="resource-layout"><div>${panel('物理 GPU 与 MIG','01',(g?gpuCard(g):empty('没有硬件数据','等待采样'))+`<div class="mig-list">${c.migs.map((m,i)=>`<div class="mig-tile"><div class="mig-title"><span>▦ MIG ${String(i+1).padStart(2,'0')} <span class="muted">/ ${esc(m.profile)}</span></span>${tag(m.model?'已分配':'可用',m.model?'violet':'')}</div><div class="serial">${esc(m.uuid)}</div><div class="mig-footer"><span>约 15.66 GiB 独立显存</span><span>${m.model?esc(modelById(m.model)?.name):'等待模型工作负载'}</span></div></div>`).join('')}</div>`)}</div><div>${panel('节点容量','02',n?`<div class="resource-bars"><div class="resource-bar"><div class="label"><span>CPU 预留</span><b>${num(n.cpu_reserved,2)} / ${num(n.cpu_total)} 核</b></div><div class="memory-track"><i style="width:${Math.min(100,n.cpu_reserved/n.cpu_total*100)}%"></i></div></div><div class="resource-bar"><div class="label"><span>内存预留</span><b>${gb(n.memory_reserved)} / ${gb(n.memory_total)} GiB</b></div><div class="memory-track"><i style="width:${Math.min(100,n.memory_reserved/n.memory_total*100)}%;background:var(--violet)"></i></div><p>这是 Kubernetes 调度预留，区别于实际已用内存。</p></div>${tag(n.name+' · '+(n.ready?'Ready':'Not Ready'))}<p class="inline-note">现有 Minikube 外层内存上限约 26GiB。启动前会检查 Kubernetes 预留，运行中仍应观察真实内存与 OOM 事件。</p></div>`:empty('节点尚未连接','无法确认时禁止变更'))}<div class="notice" style="margin-top:20px"><span>ⓘ</span><div>本版分配物理 GPU 与 MIG 配额。具体 MIG UUID 由 HAMi 启动时选择；本版不进行硬件重新切割。</div></div><button class="primary full" data-action="assign">＋ 分配 GPU 给模型</button></div></div>`;
+}
+function models(){
+ return heading('MODEL OPERATIONS','模型服务','管理模型实例的生命周期，以及它们使用的 GPU 配额。',tag('NVIDIA NIM · OPENAI API'))+
+ `<div class="model-grid">${data.cluster.models.map(m=>`<section class="panel model-card"><div class="model-card-head">${iconLogo(m)}<div><h3>${esc(m.name)}</h3><span class="muted" style="font-size:10px">${esc(m.publisher)} / ${esc(m.parameters)}</span></div>${pill(m)}</div><p>${esc(m.description)}</p><div class="model-specs"><div><small>GPU 配额</small><span>1 × 1g.16gb</span></div><div><small>内存请求</small><span>${gb(m.memory_request)} GiB</span></div><div><small>就绪副本</small><span>${m.ready} / ${m.replicas}</span></div></div><div class="service-id">MODEL ID / ${esc(m.served_name)}</div><div class="service-id">GPU / ${m.gpu_uuid?esc(m.gpu_uuid.slice(0,20))+'…':'HAMi 自动调度'}</div>${m.assigned_migs.length?'<div class="service-id">MIG / '+esc(m.assigned_migs.join(', '))+'</div>':''}${m.reason?'<div class="notice warning" style="margin-top:12px">'+esc(m.reason)+'</div>':''}<div class="model-actions"><button class="${m.state==='ready'?'secondary':'primary'}" data-action="model-${m.replicas?'stop':'start'}" data-id="${m.id}" ${m.state==='stopping'||data.cluster.errors.length?'disabled':''}>${m.replicas?'Ⅱ 暂停服务':'▷ 启动服务'}</button><button class="secondary" data-action="assign" data-id="${m.id}" ${m.replicas?'disabled':''}>分配 GPU ↗</button></div></section>`).join('')}</div><div class="notice" style="margin-top:22px"><span>ⓘ</span><div>操作提交前会显示影响并再次确认。暂停保留模型文件和密钥；模型启动与实际就绪是两个不同状态。此页面只管理已注册的两个 NIM 模型。</div></div>`;
+}
+function clients(){
+ const list=data.clients;
+ return heading('CLIENT WORKSPACE','用户与 ComfyUI','为每位使用者或每台 ComfyUI 建立独立身份与调用归属。','<button class="primary" data-action="new-client">＋ 新建用户</button>')+
+ panel('用户列表','01',list.length?`<div class="table-scroll"><table><thead><tr><th>用户 / 客户端</th><th>活动状态</th><th>API 密钥</th><th>24h 调用</th><th>当前并发</th><th>最近请求</th><th>操作</th></tr></thead><tbody>${list.map(u=>`<tr><td><strong>${esc(u.name)}</strong><small>${esc(u.note||'ComfyUI 客户端')}</small></td><td>${!u.enabled?tag('已停用','danger'):u.active?tag('近 5 分钟活跃'):tag('暂无活动','neutral')}</td><td>${data.keys.filter(k=>k.client_id===u.id&&!k.revoked&&k.expires>Date.now()/1000).length}</td><td class="mono">${u.calls_today}</td><td class="mono">${u.inflight}</td><td>${relative(u.last_seen)}</td><td><button class="text-button" data-action="new-key" data-id="${u.id}" ${u.enabled?'':'disabled'}>发放密钥</button><button class="text-button danger-text" data-action="disable-client" data-id="${u.id}" ${u.enabled?'':'disabled'}>停用</button></td></tr>`).join('')}</tbody></table></div><div class="table-foot"><span>共 ${list.length} 个用户</span><span>身份按 API Key 识别，多个客户端请使用不同 Key</span></div>`:empty('创建第一个用户','例如「设计组 / ComfyUI-01」，再为它发放独立的模型访问密钥。','♧'));
+}
+function keys(){
+ return heading('ACCESS MANAGEMENT','API 密钥','控制每一个客户端能调用的模型、频率与并发。','<button class="primary" data-action="new-key">＋ 创建 API Key</button>')+
+ `<div class="notice"><span>⚿</span><div>完整密钥仅在创建时显示一次。后台保存密钥摘要；撤销后新请求立即失效，已开始的流式请求可能继续完成。</div></div>`+
+ panel('访问密钥','01',data.keys.length?`<div class="table-scroll"><table><thead><tr><th>名称 / 密钥前缀</th><th>所属用户</th><th>可用模型</th><th>限制</th><th>有效期</th><th>状态</th><th>操作</th></tr></thead><tbody>${data.keys.map(k=>`<tr><td><strong>${esc(k.name)}</strong><small class="mono">${esc(k.prefix)}</small></td><td>${esc(k.client_name)}</td><td>${k.models.map(m=>tag(modelById(m)?.name||m,'neutral')).join(' ')}</td><td><span class="mono">${k.rpm} RPM</span><small>最多 ${k.concurrency} 个并发</small></td><td>${date(k.expires)}<small>最近使用：${relative(k.last_used)}</small></td><td>${k.revoked?tag('已撤销','danger'):k.expires<Date.now()/1000?tag('已过期','warning'):tag('有效')}</td><td><button class="text-button danger-text" data-action="revoke-key" data-id="${k.id}" ${k.revoked?'disabled':''}>撤销</button></td></tr>`).join('')}</tbody></table></div>`:empty('尚未发放 API Key','创建用户后，可为它分配模型权限并生成访问密钥。','⚿'));
+}
+const auditNames={'admin.login':'管理员登录','client.created':'新建客户端','client.disabled':'停用客户端','key.created':'创建 API Key','key.revoked':'撤销 API Key','model.start':'启动模型','model.stop':'暂停模型','model.assign':'修改 GPU 分配','model.operation_failed':'模型操作失败'};
+function activity(){
+ return heading('REQUEST OBSERVABILITY','调用与审计','查看真实请求元数据与管理操作。不会记录提示词和生成内容。',tag('请求保留 30 天','neutral'))+
+ panel('最近推理请求','01',logs.calls.length?`<div class="table-scroll"><table><thead><tr><th>时间</th><th>用户</th><th>模型</th><th>状态</th><th>耗时</th><th>Token / 输入 · 输出</th><th>说明</th></tr></thead><tbody>${logs.calls.map(r=>`<tr><td class="mono">${date(r.started)}</td><td><strong>${esc(r.client_name||'—')}</strong><small>${esc(r.key_name||'—')}</small></td><td>${esc(modelById(r.model)?.name||r.model)}</td><td>${r.finished?tag(String(r.status),r.status>=400?'danger':''):tag('推理中','warning')}</td><td class="mono">${r.latency_ms==null?'—':num(r.latency_ms)+' ms'}</td><td class="mono">${num(r.input_tokens)} / ${num(r.output_tokens)}</td><td>${r.stream?'SSE 流式':'标准响应'}${r.error?'<small>'+esc(r.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></div>`:empty('还没有推理请求','客户端通过本网关调用模型后，请求记录会出现在这里。','≋'))+
+ `<div style="height:22px"></div>`+panel('管理操作审计','02',logs.audit.length?`<div class="table-scroll"><table><thead><tr><th>时间</th><th>操作</th><th>详情</th></tr></thead><tbody>${logs.audit.map(r=>`<tr><td class="mono">${date(r.ts)}</td><td>${esc(auditNames[r.action]||r.action)}</td><td class="log-detail mono">${esc(r.detail)}</td></tr>`).join('')}</tbody></table></div>`:empty('尚无操作记录','管理操作会自动记入审计。'));
+}
+function connect(){
+ const base=location.origin+'/v1';
+ return heading('CONNECT YOUR WORKFLOW','连接 ComfyUI','在本地运行工作流，通过独立 API Key 调用服务器上的模型。',tag('OPENAI-COMPATIBLE'))+
+ `<div class="two-columns equal">${panel('三步接入','01',`<div class="steps"><div class="step"><span class="step-number">01</span><div><strong>创建用户，发放 API Key</strong><p>在「用户与 ComfyUI」创建身份，再选择可调用模型、限流、并发和有效期。</p><a href="#keys" class="text-button">管理 API Key ↗</a></div></div><div class="step"><span class="step-number">02</span><div><strong>填写模型接口地址</strong><p>在支持自定义 OpenAI 兼容地址的 ComfyUI 节点中，设置 Base URL、API Key 和 Model。</p><code>${esc(base)}</code><p>不同扩展的字段和支持接口可能不同；本版支持文本对话与文本补全，不代理整个 ComfyUI 工作流。</p></div></div><div class="step"><span class="step-number">03</span><div><strong>启动模型，验证调用</strong><p>模型状态须为「运行中」。发送请求后，在调用记录中确认所属用户、模型和返回状态。</p></div></div><div class="notice warning">当前入口仅经 SSH 隧道连接到这台电脑。其他电脑需要各自的授权隧道；127.0.0.1 不指向服务器。未向局域网开放此后台端口。</div></div>`)}${panel('接口配置','02',`<div class="steps"><label>Base URL<div class="code-row"><code>${esc(base)}</code><button class="ghost" data-action="copy-base">复制</button></div></label><label>API Key<code>创建时显示的 gh_… 密钥</code></label><label>Model ID</label>${data.cluster.models.map(m=>`<p style="font-size:11px">${esc(m.name)}</p><code style="display:block;word-break:break-all;padding:10px">${esc(m.served_name)}</code>`).join('')}<pre>${esc(`curl ${base}/chat/completions \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"Qwen/Qwen3-4B-Instruct-2507",
+       "messages":[{"role":"user","content":"你好"}]}'`)}</pre><p class="inline-note">令牌用量来自模型响应；模型未返回 usage 时显示「—」。共享模型的 GPU 占用无法精确归因给每位用户。</p></div>`)}</div>`;
+}
+function render(){
+ if(!data)return;
+ const page=currentPage();
+ $('#crumb').textContent=pageNames[page];
+ document.querySelectorAll('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page===page));
+ const stale=data.cluster.errors.length || !data.cluster.sampled_at || Date.now()/1000-data.cluster.sampled_at>35;
+ $('#connection-label').textContent=stale?'采样异常':'实时连接';
+ $('.live-label .status-dot').style.background=stale?'var(--amber)':'var(--mint)';
+ $('#sample-time').textContent=data.cluster.sampled_at?'最近采样 '+new Date(data.cluster.sampled_at*1000).toLocaleTimeString('zh-CN')+' · 每 10 秒更新':'等待首次采样';
+ const warning=stale?'<div class="notice danger">⚠ '+esc(data.cluster.errors.join('；')||'数据已过期，请检查集群连接')+'</div>':'';
+ content.innerHTML=warning+({overview,resources,models,clients,keys,activity,connect}[page])();
+}
+async function refresh(){
+ if(refreshing||!csrf)return;
+ refreshing=true;
+ try{const [o,l]=await Promise.all([api('/api/overview'),api('/api/calls')]);data=o;logs=l;if(!modal.open)render()}catch(e){if(csrf)toast(e.message,true)}finally{refreshing=false}
+}
+function openModal(title,body){newKey='';$('#modal-content').innerHTML=`<div class="modal-header"><h2>${esc(title)}</h2><button class="close-modal" aria-label="关闭">×</button></div><div class="modal-body">${body}</div>`;if(!modal.open)modal.showModal();$('.close-modal',modal).onclick=()=>closeModal()}
+function closeModal(){modal.close();newKey='';$('#modal-content').innerHTML='';if(data)render()}
+function formError(message){let el=$('.form-error',modal);if(el)el.textContent=message;else toast(message,true)}
+async function busy(button,fn){button.disabled=true;try{await fn()}catch(e){formError(e.message)}finally{if(button.isConnected)button.disabled=false}}
+function newClient(){
+ openModal('新建用户 / ComfyUI',`<form id="client-form"><label>名称<input name="name" maxlength="64" placeholder="例如：设计组 / ComfyUI-01" required autofocus></label><label>备注<textarea name="note" maxlength="300" placeholder="使用者、设备或用途"></textarea></label><p class="inline-note">这是用于密钥授权和调用归属的客户端身份，不是新的管理后台账号。</p><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">创建用户</button></div></form>`);
+ $('#client-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);await post('/api/clients',{name:f.get('name'),note:f.get('note')});closeModal();await refresh();toast('用户已创建，可继续发放密钥')})};
+}
+function newKeyDialog(clientId=''){
+ const clients=data.clients.filter(c=>c.enabled);
+ if(!clients.length){toast('请先创建一个用户');newClient();return}
+ openModal('创建 API Key',`<form id="key-form"><label>所属用户<select name="client_id">${clients.map(c=>`<option value="${c.id}" ${c.id===clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>密钥名称<input name="name" maxlength="64" placeholder="例如：ComfyUI 本机访问" required></label><label>允许调用的模型</label>${data.cluster.models.map(m=>`<label class="checkbox"><input type="checkbox" name="models" value="${m.id}" checked>${esc(m.name)} ${pill(m)}</label>`).join('')}<div class="form-grid" style="margin-top:18px"><label>每分钟请求数<input type="number" name="rpm" min="1" max="600" value="30" required></label><label>最大并发<input type="number" name="concurrency" min="1" max="16" value="2" required></label></div><label>有效天数<input type="number" name="days" min="1" max="365" value="30" required></label><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">生成密钥</button></div></form>`);
+ $('#key-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);const result=await post('/api/keys',{client_id:f.get('client_id'),name:f.get('name'),models:f.getAll('models'),rpm:Number(f.get('rpm')),concurrency:Number(f.get('concurrency')),days:Number(f.get('days'))});openModal('密钥已生成',`<div class="notice warning">完整密钥仅此一次显示。请复制后妥善保存，不要放入公开工作流或代码仓库。</div><div class="key-secret" id="new-key-secret">${esc(result.api_key)}</div><label>Base URL<code style="display:block;padding:10px">${esc(location.origin+'/v1')}</code></label><div class="modal-footer"><button class="secondary" data-action="copy-key">复制密钥</button><button class="primary" data-action="close">我已保存</button></div>`);newKey=result.api_key;await refresh()})};
+}
+function confirmDialog(title,text,fn){openModal(title,`<p>${esc(text)}</p><p class="form-error"></p><div class="modal-footer"><button class="secondary" data-action="close">取消</button><button class="danger-button" id="confirm-action">确认操作</button></div>`);$('#confirm-action').onclick=e=>busy(e.target,async()=>{await fn();closeModal();await refresh();toast('操作已完成')})}
+function assignDialog(id=''){
+ const stopped=data.cluster.models.filter(m=>m.state==='stopped');
+ if(!stopped.length){toast('请先暂停一个模型，再调整分配');return}
+ openModal('分配 GPU 给模型',`<form id="assign-form"><label>模型服务<select name="model_id">${stopped.map(m=>`<option value="${m.id}" ${id===m.id?'selected':''}>${esc(m.name)}</option>`).join('')}</select></label><label>物理 GPU<select name="gpu_uuid">${data.cluster.gpus.map((g,i)=>`<option value="${esc(g.uuid)}">GPU ${i} · ${esc(g.name)}</option>`).join('')}</select></label><label>GPU 配额<input readonly value="1 × 1g.16gb（16032 MiB）"></label><div class="notice">修改物理 GPU 约束。具体 MIG 实例由 HAMi 在启动时分配；此操作不启动模型，也不重新切割硬件。</div><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">预览分配</button></div></form>`);
+ $('#assign-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);await operation(f.get('model_id'),'assign',f.get('gpu_uuid'))})};
+}
+async function operation(id,action,gpu=null){
+ const plan=await post('/api/plans',{model_id:id,action,gpu_uuid:gpu});
+ openModal(actionNames[action]+' · 确认',`<p><strong>${esc(plan.model_name)}</strong></p><div class="notice ${action==='stop'?'warning':''}">${esc(plan.impact)}</div>${gpu?'<p class="mono">'+esc(gpu)+'</p>':''}<p>资源请求：${num(plan.cpu_request,2)} CPU / ${gb(plan.memory_request)} GiB 内存</p><p class="inline-note">预览有效期 2 分钟。执行前会重新检查服务版本与资源，状态变化时需重新预览。</p><p class="form-error"></p><div class="modal-footer"><button class="secondary" data-action="close">取消</button><button class="${action==='stop'?'danger-button':'primary'}" id="execute-plan">确认${actionNames[action]}</button></div>`);
+ $('#execute-plan').onclick=e=>busy(e.target,async()=>{await post('/api/plans/'+encodeURIComponent(plan.plan_id)+'/execute');closeModal();await refresh();toast('已提交至集群，请等待状态更新')});
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-action]');if(!b||b.disabled)return;
+ try{
+  const action=b.dataset.action,id=b.dataset.id;
+  if(action==='close')closeModal();
+  else if(action==='refresh'){await refresh();toast('状态已刷新')}
+  else if(action==='new-client')newClient();
+  else if(action==='new-key')newKeyDialog(id);
+  else if(action==='assign')assignDialog(id);
+  else if(action==='model-start'||action==='model-stop')await operation(id,action.split('-')[1]);
+  else if(action==='revoke-key')confirmDialog('撤销 API Key','撤销后此密钥的新请求将被拒绝，已开始的请求可能继续完成。此操作不可恢复。',()=>post('/api/keys/'+id+'/revoke'));
+  else if(action==='disable-client')confirmDialog('停用用户','此用户全部 API Key 的新请求将被拒绝，历史记录保留。',()=>post('/api/clients/'+id+'/disable'));
+  else if(action==='copy-key'){await navigator.clipboard.writeText(newKey);toast('密钥已复制')}
+  else if(action==='copy-base'){await navigator.clipboard.writeText(location.origin+'/v1');toast('接口地址已复制')}
+ }catch(error){toast(error.message,true)}
+});
+$('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button',e.target);b.disabled=true;$('#login-error').textContent='';try{const f=new FormData(e.target);const r=await post('/api/login',{username:f.get('username'),password:f.get('password')});csrf=r.csrf;$('input[name=password]',e.target).value='';showWorkspace()}catch(error){$('#login-error').textContent=error.message}finally{b.disabled=false}};
+$('#logout').onclick=async()=>{try{await post('/api/logout')}finally{showLogin()}};
+modal.addEventListener('close',()=>{newKey=''});
+window.addEventListener('hashchange',()=>{if(data&&!modal.open)render()});
+setInterval(()=>{$('#clock').textContent=new Date().toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})+' / '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})},1000);
+setInterval(refresh,10000);
+(async()=>{try{const s=await api('/api/session');csrf=s.csrf;showWorkspace()}catch{showLogin()}})();

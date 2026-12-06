@@ -1,0 +1,17 @@
+.venv/
+venv/
+data/
+*.sqlite*
+*.private.*
+.env
+__pycache__/
+.pytest_cache/
+*.pyc
+test-results/
+.env.*
+!.env.example
+*credentials*.json
+*api-keys*.json
+*.pem
+*.key
+*.log

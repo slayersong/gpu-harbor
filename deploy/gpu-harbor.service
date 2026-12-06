@@ -1,0 +1,28 @@
+[Unit]
+Description=GPU Harbor private management console and model API gateway
+After=network-online.target docker.service
+Wants=network-online.target
+[Service]
+Type=simple
+User=horde
+Group=horde
+WorkingDirectory=/home/horde/k8s-setup/gpu-console/app
+Environment=HOME=/home/horde
+Environment=CONSOLE_DATA=/home/horde/k8s-setup/gpu-console/data
+Environment=NIM_CREDENTIALS=/home/horde/k8s-setup/nim-mig/api-keys.json
+Environment=KUBE_CONTEXT=hami
+Environment=CONSOLE_ALLOWED_HOSTS=127.0.0.1,localhost
+ExecStart=/home/horde/k8s-setup/gpu-console/venv/bin/python -m uvicorn gpuconsole.main:app --host 127.0.0.1 --port 18080 --workers 1 --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=read-only
+ReadWritePaths=/home/horde/k8s-setup/gpu-console/data
+MemoryMax=768M
+CPUQuota=150%
+TimeoutStopSec=30
+[Install]
+WantedBy=multi-user.target
