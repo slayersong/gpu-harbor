@@ -1,5 +1,7 @@
 # GPU Harbor / 算力管理后台
 
+**新机器安装入口：[Ubuntu 上安装 Kubernetes、HAMi 与 GPU Harbor](docs/new-host-ubuntu.md)**。适用于已安装 MIG/NIM 的机器；包含版本固定、基础安装命令、SSH 跨网段访问、模型接入限制与验收。已有 Docker NIM 不会自动被接管。
+
 第一版自托管管理后台。前端为原生 HTML / CSS / JavaScript，后端为 FastAPI + httpx，持久化使用 SQLite WAL。没有前端构建步骤、远程字体、追踪脚本或云端数据库。
 
 ## 已实现
