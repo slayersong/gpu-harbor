@@ -28,6 +28,7 @@ const num = (n, digits=0) => n == null ? '—' : Number(n).toLocaleString('zh-CN
 const statusNames={ready:'运行中',stopped:'已暂停',starting:'启动中',stopping:'停止中'};
 const pageNames={overview:'总览',resources:'GPU 资源',models:'模型服务',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南',security:'账号与安全'};
 const actionNames={start:'启动服务',stop:'暂停服务',assign:'分配 GPU'};
+let migState={available:false,gpus:[],error:null};
 let mustChangePassword=false, csrf='', data=null, logs={calls:[],audit:[]}, refreshing=false, toastTimer, newKey='';
 const content=$('#content'), modal=$('#modal');
 const currentPage=()=>pageNames[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
@@ -55,7 +56,7 @@ function panel(title,index,body,extra=''){return `<section class="panel"><div cl
 function modelById(id){return data?.cluster.models.find(m=>m.id===id)}
 function gpuCard(g){
  const used=g.memory_used_mib, total=g.memory_total_mib, pct=used!=null&&total?Math.min(100,used/total*100):0;
- return `<div class="gpu-card"><div class="gpu-illustration"><div class="gpu-board"><span class="fan">✣</span><span class="fan">✣</span></div></div><div class="gpu-info"><div class="gpu-header"><h3>${esc(g.name.replace('NVIDIA ','').replace(' Server Edition',''))}</h3>${tag(data.cluster.migs.some(m=>m.parent===g.uuid)?'MIG ENABLED':'FULL GPU')}</div><div class="serial">${esc(g.uuid)}</div><div class="memory-track"><i style="width:${pct}%"></i></div><div class="memory-caption"><span>显存实际占用</span><span>${used==null?'—':num(used/1024,2)} / ${num(total/1024,1)} GiB</span></div></div></div><div class="gpu-measures"><div><label>GPU 利用率</label>${g.utilization==null?'N/A':num(g.utilization)+'%'}${g.utilization==null?'<span class="muted" style="font-size:9px"> · MIG 模式不可用</span>':''}</div><div><label>温度</label>${num(g.temperature)}<span class="muted"> °C</span></div><div><label>功耗</label>${num(g.power_w,1)}<span class="muted"> W</span></div></div>`;
+ return `<div class="gpu-card"><div class="gpu-illustration"><div class="gpu-board"><span class="fan">✣</span><span class="fan">✣</span></div></div><div class="gpu-info"><div class="gpu-header"><h3>${esc(g.name.replace('NVIDIA ','').replace(' Server Edition',''))}</h3>${tag((g.mode==='Enabled'||data.cluster.migs.some(m=>m.parent===g.uuid))?'MIG ENABLED':'FULL GPU')}</div><div class="serial">${esc(g.uuid)}</div><div class="memory-track"><i style="width:${pct}%"></i></div><div class="memory-caption"><span>显存实际占用</span><span>${used==null?'—':num(used/1024,2)} / ${num(total/1024,1)} GiB</span></div></div></div><div class="gpu-measures"><div><label>GPU 利用率</label>${g.utilization==null?'N/A':num(g.utilization)+'%'}${g.utilization==null?'<span class="muted" style="font-size:9px"> · MIG 模式不可用</span>':''}</div><div><label>温度</label>${num(g.temperature)}<span class="muted"> °C</span></div><div><label>功耗</label>${num(g.power_w,1)}<span class="muted"> W</span></div></div>`;
 }
 function chart(){
  const h=data.history;
@@ -78,9 +79,24 @@ function overview(){
  `<div class="notice"><span>ⓘ</span><div>当前为私有实验环境。活跃用户按近 5 分钟认证推理请求计算；它不代表客户端保持连接，也不等于 GPU 独占用户数。</div></div>`;
 }
 function resources(){
- const c=data.cluster,n=c.node,g=c.gpus[0];
- return heading('RESOURCE INVENTORY','GPU 资源','查看物理设备、现有 MIG 分区与节点资源预留。',tag('真实硬件数据'))+
- `<div class="resource-layout"><div>${panel('物理 GPU 与 MIG','01',(g?gpuCard(g):empty('没有硬件数据','等待采样'))+`<div class="mig-list">${c.migs.map((m,i)=>`<div class="mig-tile"><div class="mig-title"><span>▦ MIG ${String(i+1).padStart(2,'0')} <span class="muted">/ ${esc(m.profile)}</span></span>${tag(m.model?'已分配':'可用',m.model?'violet':'')}</div><div class="serial">${esc(m.uuid)}</div><div class="mig-footer"><span>约 15.66 GiB 独立显存</span><span>${m.model?esc(modelById(m.model)?.name):'等待模型工作负载'}</span></div></div>`).join('')}</div>`)}</div><div>${panel('节点容量','02',n?`<div class="resource-bars"><div class="resource-bar"><div class="label"><span>CPU 预留</span><b>${num(n.cpu_reserved,2)} / ${num(n.cpu_total)} 核</b></div><div class="memory-track"><i style="width:${Math.min(100,n.cpu_reserved/n.cpu_total*100)}%"></i></div></div><div class="resource-bar"><div class="label"><span>内存预留</span><b>${gb(n.memory_reserved)} / ${gb(n.memory_total)} GiB</b></div><div class="memory-track"><i style="width:${Math.min(100,n.memory_reserved/n.memory_total*100)}%;background:var(--violet)"></i></div><p>这是 Kubernetes 调度预留，区别于实际已用内存。</p></div>${tag(n.name+' · '+(n.ready?'Ready':'Not Ready'))}<p class="inline-note">现有 Minikube 外层内存上限约 26GiB。启动前会检查 Kubernetes 预留，运行中仍应观察真实内存与 OOM 事件。</p></div>`:empty('节点尚未连接','无法确认时禁止变更'))}<div class="notice" style="margin-top:20px"><span>ⓘ</span><div>本版分配物理 GPU 与 MIG 配额。具体 MIG UUID 由 HAMi 启动时选择；本版不进行硬件重新切割。</div></div><button class="primary full" data-action="assign">＋ 分配 GPU 给模型</button></div></div>`;
+ const c=data.cluster,n=c.node;
+ const cards=migState.gpus.length?migState.gpus:c.gpus;
+ return heading('MULTI-GPU INVENTORY','GPU 资源','按物理卡管理用途、查看 MIG 布局，并在维护窗口预览分区变更。',tag(cards.length+' 张物理 GPU'))+
+ (!migState.available?'<div class="notice warning">'+esc(migState.error||'硬件管理组件未安装，当前仅显示监控数据')+'</div>':'')+
+ '<div class="notice">NIM 专用卡受保护。共享卡切割需服务器授权和维护窗口；只支持单卡内重建分区，不跨卡合并显存，也不自动部署模型。</div>'+
+ '<div class="gpu-inventory">'+cards.map((hardware,i)=>{
+  const actual=c.gpus.find(g=>g.uuid===hardware.uuid)||hardware;
+  const card={...actual,...hardware};const role=card.role||'unassigned';
+  const migs=card.migs||c.migs.filter(m=>m.parent===card.uuid);
+  const blocked=!migState.available||role!=='shared'||(card.blocked_reasons||[]).length>0;
+  return panel('GPU '+i+' · '+({nim:'NIM 专用卡',shared:'共享算力卡',unassigned:'未指定用途'}[role]),String(i+1).padStart(2,'0'),
+   gpuCard(card)+'<div class="gpu-operations"><span class="serial">'+esc(card.uuid)+'</span><button class="secondary" data-action="gpu-role" data-id="'+esc(card.uuid)+'">设置用途</button></div>'+
+   '<div class="mig-list">'+(migs.length?migs.map(m=>'<div class="mig-tile"><div class="mig-title"><strong>'+esc(m.profile)+'</strong>'+tag('已创建','neutral')+'</div><div class="serial">'+esc(m.uuid)+'</div><small>已创建不等于空闲；切割前将再次检查实际进程和设备句柄。</small></div>').join(''):'<div class="empty"><strong>当前没有 MIG 实例</strong><p>模式：'+esc(card.mode||'以实际驱动状态为准')+'</p></div>')+'</div>'+
+   ((card.blocked_reasons||[]).length?'<div class="notice warning">'+esc(card.blocked_reasons.join('；'))+'</div>':'')+
+   '<div class="gpu-operations"><button class="primary" data-action="mig-partition" data-id="'+esc(card.uuid)+'" '+(blocked?'disabled':'')+'>切割 / 重建 MIG</button><button class="secondary" data-action="mig-clear" data-id="'+esc(card.uuid)+'" '+(blocked||!migs.length?'disabled':'')+'>释放全部分区</button><button class="secondary" data-action="mig-full" data-id="'+esc(card.uuid)+'" '+(blocked||card.mode==='Disabled'?'disabled':'')+'>合并为整卡</button></div>'+
+   '<p class="inline-note gpu-note">'+(role==='nim'?'NIM 专用卡：禁止从此页面重切分区。用途标记不会迁移或启动模型。':'仅列出驱动支持的标准计算 MIG 规格；变更将销毁该卡原布局，实例 UUID 会变化。')+'</p>');
+ }).join('')+'</div>'+
+ (n?panel('Kubernetes 节点预留','K8s','<div class="gpu-operations"><span>'+esc(n.name)+'</span><span>CPU '+num(n.cpu_reserved,2)+' / '+num(n.cpu_total)+'</span><span>内存 '+gb(n.memory_reserved)+' / '+gb(n.memory_total)+' GiB</span></div>'):'');
 }
 function models(){
  return heading('MODEL OPERATIONS','模型服务','管理模型实例的生命周期，以及它们使用的 GPU 配额。',tag('NVIDIA NIM · OPENAI API'))+
@@ -127,7 +143,7 @@ function render(){
 async function refresh(){
  if(refreshing||!csrf||mustChangePassword)return;
  refreshing=true;
- try{const [o,l]=await Promise.all([api('/api/overview'),api('/api/calls')]);data=o;logs=l;if(!modal.open)render()}catch(e){if(csrf)toast(e.message,true)}finally{refreshing=false}
+ try{const [o,l,m]=await Promise.all([api('/api/overview'),api('/api/calls'),api('/api/gpu-management')]);data=o;logs=l;migState=m;if(!modal.open)render()}catch(e){if(csrf)toast(e.message,true)}finally{refreshing=false}
 }
 function openModal(title,body){newKey='';$('#modal-content').innerHTML=`<div class="modal-header"><h2>${esc(title)}</h2><button class="close-modal" aria-label="关闭">×</button></div><div class="modal-body">${body}</div>`;if(!modal.open)modal.showModal();$('.close-modal',modal).onclick=()=>closeModal()}
 function closeModal(){modal.close();newKey='';$('#modal-content').innerHTML='';if(data)render()}
@@ -162,6 +178,9 @@ document.addEventListener('click',async e=>{
   if(action==='forgot-password')forgotPassword();
   else if(action==='security-logout'){try{await post('/api/logout')}finally{showLogin()}}
   else if(action==='close')closeModal();
+  else if(action==='gpu-role')gpuRoleDialog(id);
+  else if(action==='mig-partition')migLayoutDialog(id);
+  else if(action==='mig-clear'||action==='mig-full')await previewMig(id,action==='mig-clear'?'clear':'full',[]);
   else if(action==='refresh'){await refresh();toast('状态已刷新')}
   else if(action==='new-client')newClient();
   else if(action==='new-key')newKeyDialog(id);
@@ -180,3 +199,20 @@ window.addEventListener('hashchange',()=>{if(data&&!modal.open)render()});
 setInterval(()=>{$('#clock').textContent=new Date().toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})+' / '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})},1000);
 setInterval(refresh,10000);
 (async()=>{try{const s=await api('/api/session');csrf=s.csrf;mustChangePassword=s.must_change_password;showWorkspace()}catch{showLogin()}})();
+
+function gpuRoleDialog(uuid){
+ const card=migState.gpus.find(g=>g.uuid===uuid);if(!card)return;
+ openModal('设置 GPU 用途',`<form id="gpu-role-form"><p class="serial">${esc(uuid)}</p><label>用途<select name="role"><option value="unassigned">未指定用途</option><option value="nim">NIM 专用卡（禁止页面切割）</option><option value="shared">共享算力卡（允许申请 MIG 维护）</option></select></label><p>这是用途标记及切割保护，不会启动或迁移模型，也不会自动修改 HAMi 的调度规则。改为共享卡仍需服务器策略授权和维护窗口。</p><p class="form-error"></p><button class="primary" type="submit">保存用途</button></form>`);
+ const form=$('#gpu-role-form');$('[name=role]',form).value=card.role||'unassigned';form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{await post('/api/gpu-roles',{gpu_uuid:uuid,role:new FormData(form).get('role')});closeModal();await refresh();toast('GPU 用途已保存')})};
+}
+function migLayoutDialog(uuid){
+ const card=migState.gpus.find(g=>g.uuid===uuid);if(!card)return;
+ openModal('切割 / 重建 MIG',`<form id="mig-layout-form"><p class="serial">${esc(uuid)}</p><div class="notice warning">该卡原有分区将全部销毁后重建。请先停止相关任务及 GPU 管理器。不能跨卡合并显存。</div>${(card.profiles||[]).map(p=>`<label>${esc(p.name)} · 每份约 ${num(p.memory_gib,2)} GiB<input type="number" name="profile-${p.id}" min="0" max="${p.max_instances}" value="0" step="1"></label>`).join('')}<p class="inline-note">填写每种规格的份数；组合必须符合驱动支持的放置位置，不支持任意输入显存大小。</p><p class="form-error"></p><button class="primary" type="submit">检查并预览方案</button></form>`);
+ const form=$('#mig-layout-form');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const profiles=[];for(const p of card.profiles||[]){const count=Number($('[name="profile-'+p.id+'"]',form).value);if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('分区数量无效');for(let i=0;i<count;i++)profiles.push(p.id)}if(!profiles.length)throw Error('请至少选择一个 MIG 分区');await previewMig(uuid,'partition',profiles)})};
+}
+async function previewMig(uuid,mode,profiles){
+ const plan=await post('/api/mig/plans',{gpu_uuid:uuid,mode,profiles});
+ const title={partition:'切割 / 重建 MIG',clear:'释放全部 MIG 分区',full:'合并为整卡'}[mode];
+ openModal(title+' · 最终确认',`<form id="mig-confirm-form"><p><strong>${esc(plan.gpu_name)}</strong></p><div class="notice warning">${esc(plan.impact)}</div><p>新布局：${mode==='full'?'关闭 MIG，恢复整卡':mode==='clear'?'保留 MIG 模式，释放所有实例':esc(plan.layout.map(x=>x.name).join(' + '))}</p><p>确认方案有效期 120 秒。操作失败可能只完成部分步骤，需查看实际设备状态；不会自动重启。</p><label>输入完整 UUID 确认<input name="confirm_gpu_uuid" autocomplete="off" placeholder="${esc(uuid)}" required></label><p class="form-error"></p><button class="danger-button" type="submit">确认变更该卡</button></form>`);
+ const form=$('#mig-confirm-form');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const confirm_gpu_uuid=new FormData(form).get('confirm_gpu_uuid');if(confirm_gpu_uuid!==uuid)throw Error('请输入完整目标 GPU UUID');const result=await post('/api/mig/plans/'+encodeURIComponent(plan.plan_id)+'/execute',{confirm_gpu_uuid});closeModal();await refresh();toast(result.ok?'GPU 布局已更新；新实例 UUID 请以页面为准':result.error||'操作未完全成功，请核查实际状态',!result.ok)})};
+}

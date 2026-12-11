@@ -11,6 +11,10 @@ description: 通过 SSH 部署、恢复和排查 Ubuntu 上的 Minikube、HAMi�
 
 本目录是可迁移的维护 skill，包含原实验记录；不包含旧版本源码 ZIP、数据库或凭证。最新项目源码以 GitHub main 为准。管理员首次改密和 SSH 恢复先读 [references/admin-passwords.md](references/admin-passwords.md)。历史资料中“随机初始密码/明文凭证文件”描述已被新版替代。
 
+## 多 GPU / MIG 硬件管理
+
+按卡用途、MIG切割/合并先读 [references/multi-gpu-mig.md](references/multi-gpu-mig.md)。仅在授权维护窗口修改目标卡；NIM专用卡保持保护，不为验收暂停当前Gemma。
+
 ## 按任务读取
 
 - 2026-12-04 Gemma 4 整卡实验、暂时取消 MIG、恢复分区或检查该独立 NIM：先读 [references/gemma4-nim.md](references/gemma4-nim.md)。旧的“双 MIG、两个暂停模型”记录不再足以描述当前 GPU 模式。

@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cluster import Cluster, MODELS
+from .mig import MigManager, ensure_shared, gpu_role, validate_uuid
 from .store import Store, digest, verify_password
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,6 +33,21 @@ class PasswordChange(BaseModel):
     current_password: str = Field(max_length=256)
     new_password: str = Field(min_length=12, max_length=128)
     confirm_password: str = Field(min_length=12, max_length=128)
+
+
+class GpuRole(BaseModel):
+    gpu_uuid: str = Field(max_length=80)
+    role: str = Field(max_length=20)
+
+
+class MigPlan(BaseModel):
+    gpu_uuid: str = Field(max_length=80)
+    mode: str = Field(max_length=20)
+    profiles: list[int] = Field(default_factory=list, max_length=16)
+
+
+class MigConfirmation(BaseModel):
+    confirm_gpu_uuid: str = Field(max_length=80)
 
 
 class ClientInput(BaseModel):
@@ -54,11 +70,13 @@ class PlanInput(BaseModel):
     gpu_uuid: str | None = None
 
 
-def create_app(directory=None, cluster=None, transport=None, poll=True):
+def create_app(directory=None, cluster=None, transport=None, poll=True, mig_manager=None):
     store = Store(directory or os.getenv('CONSOLE_DATA', str(ROOT / 'data')))
     store.init_admin()
     cluster = cluster or Cluster()
     plans = {}
+    mig = mig_manager or MigManager()
+    mig_plans = {}
     login_attempts = defaultdict(deque)
     active = defaultdict(int)
     counters = defaultdict(deque)
@@ -126,7 +144,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True):
 
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.2.0'}
+        return {'status': 'ok', 'version': '0.3.0'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):
@@ -169,6 +187,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True):
             raise HTTPException(400, str(exc))
         attempts.clear()
         plans.clear()
+        mig_plans.clear()
         response = JSONResponse({'ok': True, 'bootstrap_file_removed': removed})
         response.delete_cookie('harbor_session')
         return response
@@ -184,6 +203,71 @@ def create_app(directory=None, cluster=None, transport=None, poll=True):
     def overview(s=Depends(admin)):
         history = store.rows('SELECT ts,payload FROM metrics WHERE ts>? ORDER BY ts', (time.time() - 3600,))
         return {'cluster': cluster.public_state(), **store.activity(), 'history': [{'ts': h['ts'], **json.loads(h['payload'])} for h in history], 'server_time': time.time()}
+
+    @app.get('/api/gpu-management')
+    async def gpu_management(s=Depends(admin)):
+        status = await mig.status()
+        cards = status['gpus'] or cluster.state.get('gpus', [])
+        return {**status, 'gpus': [{**g, 'role': gpu_role(store, g['uuid'])} for g in cards]}
+
+    @app.post('/api/gpu-roles')
+    async def set_gpu_role(body: GpuRole, s=Depends(admin)):
+        try:
+            validate_uuid(body.gpu_uuid)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        if body.role not in ['nim', 'shared', 'unassigned']:
+            raise HTTPException(400, 'GPU 用途无效')
+        async with mig.lock:
+            status = await mig.status()
+            cards = status['gpus'] or cluster.state.get('gpus', [])
+            if not any(g['uuid'] == body.gpu_uuid for g in cards):
+                raise HTTPException(404, 'GPU 不存在')
+            store.execute('INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value',
+                          ('gpu_role:' + body.gpu_uuid, body.role))
+            mig_plans.clear()
+            store.audit('gpu.role_changed', body.model_dump())
+        return {'ok': True}
+
+    @app.post('/api/mig/plans')
+    async def make_mig_plan(body: MigPlan, s=Depends(admin)):
+        async with mig.lock:
+            try:
+                ensure_shared(store, body.gpu_uuid, cluster)
+                plan = await mig.call({'action': 'plan', **body.model_dump()})
+            except ValueError as exc:
+                raise HTTPException(409, str(exc))
+            now = time.time()
+            for key in list(mig_plans):
+                if mig_plans[key]['expires'] < now:
+                    del mig_plans[key]
+            if len(mig_plans) >= 32:
+                raise HTTPException(429, '待确认方案过多，请稍后重试')
+            plan_id = secrets.token_urlsafe(24)
+            mig_plans[plan_id] = {'plan': plan, 'session': s['token'], 'expires': now + 120}
+            return {**plan, 'plan_id': plan_id, 'expires_in': 120}
+
+    @app.post('/api/mig/plans/{plan_id}/execute')
+    async def execute_mig_plan(plan_id: str, body: MigConfirmation, s=Depends(admin)):
+        async with mig.lock:
+            item = mig_plans.get(plan_id)
+            if not item or item['session'] != s['token'] or item['expires'] < time.time():
+                raise HTTPException(409, '预览已过期或不属于当前会话')
+            if body.confirm_gpu_uuid != item['plan']['gpu_uuid']:
+                raise HTTPException(400, '请输入完整目标 GPU UUID 确认')
+            mig_plans.pop(plan_id)
+            plan = item['plan']
+            try:
+                ensure_shared(store, plan['gpu_uuid'], cluster)
+                result = await mig.call({'action': 'apply', **{k: plan[k] for k in ['gpu_uuid', 'mode', 'profiles', 'fingerprint']}})
+            except ValueError as exc:
+                store.audit('gpu.mig_failed', {'gpu_uuid': plan['gpu_uuid'], 'mode': plan['mode']})
+                raise HTTPException(409, str(exc))
+            finally:
+                mig.cached = None
+            store.audit('gpu.mig_applied' if result.get('ok') else 'gpu.mig_partial_failure',
+                        {'gpu_uuid': plan['gpu_uuid'], 'mode': plan['mode'], 'profiles': plan['profiles'], 'steps': result.get('steps', [])})
+            return result
 
     @app.post('/api/clients')
     def create_client(body: ClientInput, s=Depends(admin)):

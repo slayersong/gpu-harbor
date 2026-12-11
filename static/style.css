@@ -6,3 +6,7 @@
 .password-screen{min-height:100vh;display:grid;place-items:center;padding:24px}.password-screen[hidden]{display:none}.password-card{width:min(100%,520px);display:grid;gap:18px}.password-card h1{font-size:26px}.password-card>p{color:var(--muted)}.password-form{display:grid;gap:16px}.password-form input{width:100%;box-sizing:border-box}.security-form-wrap{max-width:520px}.password-form .form-error{min-height:18px}
 
 .security-form-wrap{padding:22px}.password-form label{margin:0}.password-form .inline-note{margin:0}.password-form .primary{margin-top:0}
+
+.gpu-inventory{display:grid;gap:24px;margin:22px 0}.gpu-operations{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:18px 22px}.gpu-operations .serial{flex:1;overflow-wrap:anywhere}.gpu-note{padding:0 22px 18px}.gpu-inventory .notice{margin:16px 22px}.gpu-inventory .mig-list{padding:0 22px}.gpu-inventory .serial{overflow-wrap:anywhere}.gpu-inventory .empty{min-height:100px}
+
+.password-card .notice{display:block;font-size:12px}.password-card .notice strong{white-space:nowrap}
