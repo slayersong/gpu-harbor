@@ -114,6 +114,109 @@ def gpu_refs(container):
     return sorted(set(ids))
 
 
+def allocation_active(container):
+    s = container.get('State', {})
+    return bool(s.get('Running') or s.get('Restarting') or s.get('Paused') or s.get('Status') in ['running', 'restarting', 'paused'])
+
+
+def resolve_refs(refs, cards):
+    indices = {str(g['index']): g['uuid'] for g in cards if 'index' in g}
+    return sorted(set(indices.get(ref, ref) for ref in refs))
+
+
+def matches_resource(resource, refs):
+    return bool({'all', resource['id'], resource['gpu_uuid']}.intersection(refs) or any(r.isdigit() for r in refs))
+
+
+def allocation_error(resource, services, exclude=None):
+    assigned = [x for x in resource.get('services', []) if x != exclude]
+    if assigned:
+        names = [next((s['name'] for s in services if s['id'] == sid), sid) for sid in assigned]
+        return '资源已分配给运行中的服务：' + '、'.join(names)
+    if resource.get('blockers'):
+        return '；'.join(resource['blockers'])
+    return None
+
+
+def bound_resources(refs, resources):
+    if not refs:
+        error('未识别原GPU绑定，不能自动启动，请重新分配资源')
+    selected = []
+    for ref in refs:
+        targets = resources if ref == 'all' else [r for r in resources if r['id'] == ref]
+        if not targets:
+            error('原GPU/MIG绑定已失效，请重新分配资源')
+        selected.extend(targets)
+    return list({r['id']: r for r in selected}.values())
+
+
+def annotate_allocations(cards, resources, services, containers, scan_errors, reservations, visibility_only=()):
+    known = {s['container'] for s in services}
+    for resource in resources:
+        related = [s for s in services if matches_resource(resource, s['gpu_refs'])]
+        # A Docker stop releases the allocation; an unchanged DeviceRequest is
+        # only a retained binding that must be checked again on the next start.
+        resource['services'] = [s['id'] for s in related if s.get('running') is True]
+        resource['inactive_bindings'] = [s['id'] for s in related if s.get('running') is False]
+        resource['blockers'] = list(scan_errors)
+        if any(s.get('running') is None for s in services):
+            resource['blockers'].append('有已登记服务状态无法确认')
+        resource['visible_containers'] = []
+        card = next(g for g in cards if g['uuid'] == resource['gpu_uuid'])
+        pids = {p['pid'] for p in card.get('processes', []) if p.get('pid')}
+        mapped = set()
+        for c in containers:
+            mapped.update(c['pids'])
+            if matches_resource(resource, c['gpu_refs']) and c['name'] not in known:
+                if pids.intersection(c['pids']):
+                    resource['blockers'].append('外部容器正在使用该GPU：' + c['name'])
+                elif c['name'] in visibility_only:
+                    resource['visible_containers'].append(c['name'])
+                else:
+                    resource['blockers'].append('外部容器GPU分配待确认：' + c['name'])
+        unknown = pids - mapped
+        if unknown:
+            resource['blockers'].append('存在未登记GPU进程 PID ' + ','.join(sorted(unknown)))
+        for reservation in reservations:
+            if matches_resource(resource, [reservation.get('resource_id', '')]):
+                resource['blockers'].append('外部资源预留：' + str(reservation.get('reason', '其他调度器管理')))
+        resource['allocation_state'] = 'allocated' if resource['services'] else 'blocked' if resource['blockers'] else 'free'
+    for service in services:
+        if service.get('running') is None:
+            service['allocation_state'] = 'unknown'
+            service['can_start'] = False
+            service['start_block_reason'] = '无法确认容器状态'
+            continue
+        try:
+            targets = bound_resources(service['gpu_refs'], resources)
+            reason = next((reason for r in targets if (reason := allocation_error(r, services, service['id']))), None)
+            service['allocation_state'] = ('conflict' if reason else 'allocated') if service['running'] and targets else 'released' if targets else 'unbound'
+            service['can_start'] = not service['running'] and bool(targets) and bool(service.get('allow_start')) and not reason
+            service['start_block_reason'] = reason
+        except ValueError as exc:
+            service['allocation_state'] = 'invalid_binding'
+            service['can_start'] = False
+            service['start_block_reason'] = str(exc)
+    return resources
+
+
+def runtime_usage(cards):
+    result, failures = [], []
+    try:
+        for cid in command('/usr/bin/docker', 'ps', '-q').split():
+            c = inspect(cid)
+            if not allocation_active(c):
+                continue
+            refs = resolve_refs(gpu_refs(c), cards)
+            if not refs:
+                continue
+            pids = set(re.findall(r'\b\d+\b', command('/usr/bin/docker', 'top', cid, '-eo', 'pid')))
+            result.append({'name': c['Name'].lstrip('/'), 'gpu_refs': refs, 'pids': pids})
+    except Exception:
+        failures.append('无法核对运行中容器的GPU使用情况')
+    return result, failures
+
+
 def secret(item):
     if not item.get('api_key_file'):
         return None
@@ -181,7 +284,7 @@ def snapshot():
         try:
             container = inspect(item['container'])
             item = live_endpoint(item, container)
-            running = container['State'].get('Running', False)
+            running = allocation_active(container)
             ready = False
             if running and item.get('served_name') and item.get('port'):
                 try:
@@ -193,7 +296,7 @@ def snapshot():
             services.append({'id': sid, 'container': item['container'], 'name': item.get('name', sid),
                              'served_name': item.get('served_name'), 'alias': item.get('alias'),
                              'state': 'ready' if ready else ('starting' if item.get('served_name') else 'running') if running else 'stopped',
-                             'running': running, 'gpu_refs': gpu_refs(container),
+                             'running': running, 'gpu_refs': resolve_refs(gpu_refs(container), cards),
                              'allow_start': bool(item.get('allow_start')), 'allow_stop': bool(item.get('allow_stop')),
                              'fingerprint': container_fingerprint(item, container), 'error': None})
         except Exception:
@@ -209,8 +312,8 @@ def snapshot():
             p = next((p for p in card.get('profiles', []) if p['name'] == m['profile']), None)
             resources.append({'id': m['uuid'], 'gpu_uuid': card['uuid'], 'kind': 'mig', 'profile': m['profile'],
                               'memory_mib': p['memory_gib'] * 1024 if p else None})
-    for resource in resources:
-        resource['services'] = [s['id'] for s in services if resource['id'] in s['gpu_refs'] or resource['gpu_uuid'] in s['gpu_refs'] or 'all' in s['gpu_refs']]
+    containers, scan_errors = runtime_usage(cards)
+    annotate_allocations(cards, resources, services, containers, scan_errors, cfg.get('external_reservations', []), cfg.get('visibility_only_containers', []))
     templates = [{'id': sid, 'name': x.get('name', sid), 'alias': x.get('alias'), 'served_name': x.get('served_name'),
                   'allow_create': bool(x.get('allow_create')), 'min_memory_mib': x.get('min_memory_mib'),
                   'resource_kinds': x.get('resource_kinds', []), 'gpu_products': x.get('gpu_products', [])}
@@ -227,6 +330,18 @@ def lifecycle_plan(request):
     if item is None or action not in ['start', 'stop'] or not item.get('allow_' + action):
         error('节点策略不允许此服务操作')
     c = inspect(item['container'])
+    active = allocation_active(c)
+    if action == 'stop' and not active:
+        error('服务已经暂停')
+    if action == 'start':
+        if active:
+            error('服务已运行或正在重启')
+        snap = snapshot()
+        refs = resolve_refs(gpu_refs(c), snap['gpus'])
+        for resource in bound_resources(refs, snap['resources']):
+            reason = allocation_error(resource, snap['services'], sid)
+            if reason:
+                error(reason)
     return {'service_id': sid, 'action': action, 'container': item['container'],
             'fingerprint': container_fingerprint(item, c)}
 
@@ -236,6 +351,9 @@ def lifecycle_apply(request):
     if plan['fingerprint'] != request.get('fingerprint'):
         error('容器状态或策略已变化，请重新预览')
     command('/usr/bin/docker', plan['action'], plan['container'], timeout=90)
+    after = inspect(plan['container'])
+    if allocation_active(after) != (plan['action'] == 'start'):
+        error('容器状态尚未达到预期，请刷新确认实际状态')
     return {'ok': True, 'container': plan['container']}
 
 
@@ -379,27 +497,17 @@ def replica_plan(request):
     if not isinstance(resource_id, str) or not RESOURCE.fullmatch(resource_id):
         error('GPU/MIG资源ID无效')
     snap = snapshot(); resource = next((r for r in snap['resources'] if r['id'] == resource_id), None)
-    if not resource or resource['services']:
-        error('目标资源不存在或已被登记服务占用')
+    if not resource:
+        error('目标资源不存在')
+    reason = allocation_error(resource, snap.get('services', []))
+    if reason:
+        error(reason)
     parent = next(g for g in snap['gpus'] if g['uuid'] == resource['gpu_uuid'])
     if resource['kind'] not in template.get('resource_kinds', []) or parent['name'] not in template.get('gpu_products', []):
         error('模板未声明该GPU型号/整卡或MIG类型已经验证可用')
     minimum = template.get('min_memory_mib')
     if not isinstance(minimum, (int, float)) or minimum <= 0 or resource.get('memory_mib') is None or resource['memory_mib'] < minimum:
         error('模板显存要求未配置或目标资源显存不足')
-    # Refuse other running containers that can access the selected GPU; never
-    # assume unregistered containers (including another scheduler) are harmless.
-    running = command('/usr/bin/docker', 'ps', '-q').split()
-    known_pids = set()
-    for cid in running:
-        c = json.loads(command('/usr/bin/docker', 'inspect', cid))[0]
-        refs = gpu_refs(c)
-        if refs and (resource_id in refs or resource['gpu_uuid'] in refs or 'all' in refs or any(r.isdigit() for r in refs)):
-            error('目标GPU可能被其他运行中容器占用，请先隔离GPU归属')
-        if refs:
-            known_pids.update(re.findall(r'\b\d+\b', command('/usr/bin/docker', 'top', cid, '-eo', 'pid')))
-    if any(p['pid'] not in known_pids for p in parent.get('processes', [])):
-        error('目标卡上存在未登记的非容器GPU占用，请先核查')
     payload, source = replica_payload(template, resource, 'harbor-preview', cfg)
     available = int(re.search(r'MemAvailable:\s+(\d+)', Path('/proc/meminfo').read_text())[1]) * 1024
     if not source['HostConfig'].get('Memory') or source['HostConfig']['Memory'] > available:

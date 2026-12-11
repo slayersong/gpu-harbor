@@ -1,0 +1,11 @@
+# 暂停释放资源与启动冲突
+
+v0.4.1：Docker stop确认后释放整卡/MIG配额，保留容器原DeviceRequests为下次启动目标，不删除模型、Key或容器。运行/启动加载/冻结/重启中的容器保留配额，即使实际显存0。直接docker pause不释放。
+
+worker snapshot的resources.services仅运行中分配者，inactive_bindings是已停止容器的保留绑定。allocation_state区分free/allocated/blocked；模型的allocation_state区分allocated/released/invalid_binding等，can_start及start_block_reason用于恢复按钮。模型启动的预览和执行阶段都会重新检查资源，新模型已占用则拒绝旧模型启动；同一节点操作锁串行化。不同MIG互不错误阻塞。
+
+实际显存按物理GPU从驱动读取，不能从配额推断或暂停后伪造0。未知GPU进程、未登记GPU容器、检查失败、external_reservations仍阻止分配。visibility_only_containers仅对明确声明且未发现实际GPU进程的外层容器免除可见性拦截；不能把未知启动中的模型当作空闲。horde的HAMi GPU插件确认为maintenance-paused、desired0后才给hami此例外；恢复其他控制器时应重审归属。
+
+MIG硬件变更保护不变。外部Docker命令/自动重启/其他调度器不能受本worker锁统一保护，应按节点管理GPU归属。详细配置和流程见项目doc/resource-allocation.md。更新时需要安装每个节点的普通worker，不仅刷新UI。不要为了验收暂停正在运行的真实模型；优先用隔离测试及只读现场确认。
+
+2026-12-11完成：76项自动测试及隔离Chrome页面流程通过；部署v0.4.1后只读核对Gemma ready、配额allocated、驱动显存30133/32623MiB。未为验收改变真实模型运行状态。私有备份位于github-publish/release-backup-20261211T133816Z，不上传数据库与node.json。

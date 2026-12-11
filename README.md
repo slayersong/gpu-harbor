@@ -10,6 +10,8 @@
 
 ## 已实现
 
+- [暂停释放GPU配额](doc/resource-allocation.md)：暂停后允许重新分配，保留原绑定；恢复前重查冲突，实际显存与逻辑配额分开显示。
+
 - [多节点与模型资源池](doc/multi-node-model-pool.md)：SSH管理多台服务器、接入Docker NIM、整卡/MIG副本分配、同模型跨节点多副本统一Key路由、多选GPU并确认暂停受影响服务。
 
 - 多GPU资源页、按卡用途保护、维护窗口MIG切割/重建、释放实例与恢复整卡；[硬件管理安装与限制](doc/multi-gpu-mig.md)。

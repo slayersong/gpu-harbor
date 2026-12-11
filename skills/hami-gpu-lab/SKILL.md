@@ -7,6 +7,10 @@ description: 通过SSH维护Ubuntu多GPU节点、HAMi/K8s、Docker NIM接入、�
 
 完成用户授权的部署、恢复或排障，验证实际 GPU 工作负载与浏览器数据。保留现有业务、集群和代码，不收集密码、私钥、kubeconfig 或服务账号令牌。
 
+## 暂停释放资源（v0.4.1优先）
+
+暂停后配额释放、启动冲突或实际显存/绑定显示，先读 [references/resource-allocation.md](references/resource-allocation.md)。不再把已停止容器的GPU绑定当作占有资源。
+
 ## 多节点与模型副本（v0.4优先）
 
 先读 [references/multi-node-model-pool.md](references/multi-node-model-pool.md)。Docker NIM现可独立接入，同一别名支持多节点多个整卡/MIG副本；NIM卡可在明确暂停确认后重分区。旧记录中的“仅单机”“Gemma未接入”“NIM卡永久禁止切割”不再代表新版接口。

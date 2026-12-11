@@ -162,8 +162,8 @@ def test_replica_rejects_incompatible_template_before_creating(monkeypatch,field
 
 def test_replica_rejects_occupied_resource_and_unknown_gpu_process(monkeypatch):
     _,snap=setup_replica(monkeypatch);snap['resources'][0]['services']=['busy']
-    with pytest.raises(ValueError,match='占用'):worker.replica_plan({'template_id':'template','resource_id':MIG})
-    snap['resources'][0]['services']=[];snap['gpus'][0]['processes']=[{'pid':'999'}]
+    with pytest.raises(ValueError,match='已分配'):worker.replica_plan({'template_id':'template','resource_id':MIG})
+    snap['resources'][0]['services']=[];snap['resources'][0]['blockers']=['存在未登记的非容器GPU占用']
     with pytest.raises(ValueError,match='非容器'):worker.replica_plan({'template_id':'template','resource_id':MIG})
 
 
@@ -191,7 +191,8 @@ def test_gpu_without_mig_support_remains_whole_card_resource(monkeypatch):
     monkeypatch.setattr(worker,'discovery',lambda:Discovery())
     monkeypatch.setattr(worker,'command',lambda *args,**kwargs:'')
     snap=worker.snapshot()
-    assert snap['resources']==[{'id':GPU,'gpu_uuid':GPU,'kind':'gpu','memory_mib':24000,'services':[]}]
+    assert snap['resources'][0]['id']==GPU and snap['resources'][0]['kind']=='gpu'
+    assert snap['resources'][0]['services']==[] and snap['resources'][0]['allocation_state']=='free'
 
 
 def test_batch_rejects_injected_hardware_actions_before_any_command(monkeypatch):

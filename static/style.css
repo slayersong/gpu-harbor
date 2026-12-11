@@ -12,3 +12,5 @@
 .password-card .notice{display:block;font-size:12px}.password-card .notice strong{white-space:nowrap}
 
 .node-summary{padding:20px 22px;display:grid;gap:12px}.node-summary p{margin:0}fieldset{border:1px solid var(--border);padding:16px;margin:18px 0;min-width:0}fieldset legend{padding:0 7px}#fleet-confirm-form .checkbox{overflow-wrap:anywhere}#fleet-confirm-form .checkbox input{flex-shrink:0}#fleet-mig-form .serial{overflow-wrap:anywhere}.gpu-inventory .gpu-card{min-width:0}
+
+.allocation-list{padding:0 22px 22px}.allocation-row{border-top:1px solid var(--border)}.allocation-row .gpu-operations{padding:16px 0 0}.allocation-row .node-summary{padding:12px 0}.allocation-row .serial{overflow-wrap:anywhere}
