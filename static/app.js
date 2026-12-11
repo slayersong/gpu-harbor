@@ -52,8 +52,19 @@ function replicaDialog(alias=''){
 }
 async function previewFleet(request){
  const plan=await post('/api/fleet/plans',request);
- openModal('确认目标与服务影响',`<form id="fleet-confirm-form"><div class="notice warning">${request.kind==='mig_batch'?'将先暂停列出的服务，再逐卡变更布局。MIG UUID会改变，服务不会自动重启。':request.kind==='replicas'?'将在选定资源上创建副本，复用节点已有镜像和挂载。':'将变更选定容器的运行状态，正在进行的请求可能中断。'} 多节点操作不是原子事务，失败时可能只完成一部分，请核查结果。</div><h3>逐项确认目标</h3>${plan.targets.map(t=>`<label class="checkbox"><input type="checkbox" name="targets" value="${esc(t)}">${esc(t)}</label>`).join('')}<h3>需要暂停的NIM / 模型服务</h3>${plan.affected_services.length?'<ul>'+plan.affected_services.map(s=>`<li>${esc(s.node_id)} / ${esc(s.name)} ${s.container?'('+esc(s.container)+')':''}${s.gpu_refs?.length?'<small class="serial">'+s.gpu_refs.map(esc).join(' · ')+'</small>':''}</li>`).join('')+'</ul><label class="checkbox"><input type="checkbox" name="stop_services">我确认暂停以上服务及其正在处理的请求</label>':'<p>本方案未发现需要自动暂停的已接入服务。未知占用仍会阻止硬件变更。</p>'}<label>输入“确认变更”<input name="confirmation" autocomplete="off" required></label><p class="inline-note">方案有效期120秒；执行前重新检查全部节点和资源。</p><p class="form-error"></p><button class="danger-button" type="submit">确认并执行</button></form>`);
- const form=$('#fleet-confirm-form');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const f=new FormData(form),targets=f.getAll('targets'),stop_services=f.get('stop_services')==='on',confirmation=f.get('confirmation');if(targets.length!==plan.targets.length||confirmation!=='确认变更'||(plan.affected_services.length&&!stop_services))throw Error('请确认全部目标、暂停影响并输入“确认变更”');const result=await post('/api/fleet/plans/'+encodeURIComponent(plan.plan_id)+'/execute',{targets,stop_services,confirmation});selectedGpus.clear();openModal(result.ok?'操作已提交':'操作未完全完成','<p>'+esc(result.message)+'</p><pre>'+esc(JSON.stringify(result.results,null,2))+'</pre>');await refresh()})};
+ const lifecycle=request.kind==='lifecycle', stopping=lifecycle&&request.action==='stop';
+ const title=lifecycle?(stopping?'确认暂停服务？':'确认启动服务？'):request.kind==='mig_batch'?'确认 GPU 变更？':'确认部署模型副本？';
+ const label=lifecycle?(stopping?'确认暂停':'确认启动'):request.kind==='mig_batch'?(plan.affected_services.length?'确认暂停并变更':'确认变更'):'确认部署';
+ const message=lifecycle?(stopping?'暂停后，正在处理的请求可能中断。之后可在模型页面重新启动。':'启动后需要等待模型加载完成，才可提供推理服务。'):request.kind==='mig_batch'?'将先暂停下面列出的服务，再变更所选 GPU。原 MIG UUID 会改变，服务不会自动重启；失败时可能只完成部分操作。':'将在选定资源上创建模型副本，启动后需等待实际就绪。';
+ const targets=lifecycle?`<p><strong>${esc(nodeById(request.node_id)?.name||request.node_id)}</strong></p><p>${esc(plan.tasks[0]?.container||request.service_id)}</p>`:'<ul class="confirmation-targets">'+plan.targets.map(t=>'<li class="serial">'+esc(t)+'</li>').join('')+'</ul>';
+ const affected=!lifecycle&&plan.affected_services.length?'<h3>同时暂停的服务</h3><ul>'+plan.affected_services.map(service=>`<li>${esc(service.node_id)} / ${esc(service.name)}${service.gpu_refs?.length?'<small class="serial">'+service.gpu_refs.map(esc).join(' · ')+'</small>':''}</li>`).join('')+'</ul>':'';
+ openModal(title,`<div id="fleet-confirm-form">${targets}<p>${esc(message)}</p>${affected}<p class="form-error" role="alert"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button type="button" id="fleet-confirm-execute" class="${stopping||request.kind==='mig_batch'?'danger-button':'primary'}">${label}</button></div></div>`);
+ $('#fleet-confirm-execute').onclick=e=>busy(e.target,async()=>{
+  const result=await post('/api/fleet/plans/'+encodeURIComponent(plan.plan_id)+'/execute',{targets:plan.targets,stop_services:plan.affected_services.length>0,confirmation:'确认变更'});
+  selectedGpus.clear();
+  if(lifecycle&&result.ok){closeModal();await refresh();toast(stopping?'服务已暂停':'服务已启动，请等待模型就绪');return}
+  openModal(result.ok?'操作已提交':'操作未完全完成','<p>'+esc(result.message)+'</p><pre>'+esc(JSON.stringify(result.results,null,2))+'</pre>');await refresh();
+ });
 }
 document.addEventListener('change',e=>{
  if(e.target.id==='fleet-node-filter'){selectedFleetNode=e.target.value;render()}
