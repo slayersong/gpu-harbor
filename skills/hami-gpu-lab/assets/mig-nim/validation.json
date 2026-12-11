@@ -1,0 +1,76 @@
+[
+  {
+    "model": "Qwen/Qwen3-4B-Instruct-2507",
+    "checks": {
+      "no-key": 401,
+      "wrong-key": 401,
+      "other-model-key": 401,
+      "own-key": 200,
+      "blocked-other-route": 404
+    },
+    "answers": [
+      {
+        "prompt": "请用中文简短回答：17乘以23等于多少？",
+        "answer": "17乘以23等于391。",
+        "seconds": 27.909,
+        "usage": {
+          "prompt_tokens": 24,
+          "total_tokens": 36,
+          "completion_tokens": 12,
+          "prompt_tokens_details": null,
+          "completion_tokens_details": null
+        }
+      },
+      {
+        "prompt": "Explain recursion in one short sentence.",
+        "answer": "Recursion is a function that calls itself to solve smaller instances of the same problem until it reaches a base case that stops the recursion.",
+        "seconds": 0.664,
+        "usage": {
+          "prompt_tokens": 16,
+          "total_tokens": 44,
+          "completion_tokens": 28,
+          "prompt_tokens_details": null,
+          "completion_tokens_details": null
+        }
+      }
+    ],
+    "visible_device": "MIG-038a4a95-e3fc-5dd6-b01c-e1d0a6df5bf8"
+  },
+  {
+    "model": "microsoft/Phi-4-mini-instruct",
+    "checks": {
+      "no-key": 401,
+      "wrong-key": 401,
+      "other-model-key": 401,
+      "own-key": 200,
+      "blocked-other-route": 404
+    },
+    "answers": [
+      {
+        "prompt": "请用中文简短回答：17乘以23等于多少？",
+        "answer": "17乘以23等于391。",
+        "seconds": 1.058,
+        "usage": {
+          "prompt_tokens": 18,
+          "total_tokens": 27,
+          "completion_tokens": 9,
+          "prompt_tokens_details": null,
+          "completion_tokens_details": null
+        }
+      },
+      {
+        "prompt": "Explain recursion in one short sentence.",
+        "answer": "Recursion is a programming technique where a function calls itself to solve a problem.",
+        "seconds": 0.394,
+        "usage": {
+          "prompt_tokens": 10,
+          "total_tokens": 27,
+          "completion_tokens": 17,
+          "prompt_tokens_details": null,
+          "completion_tokens_details": null
+        }
+      }
+    ],
+    "visible_device": "MIG-262ed78c-beb8-57c2-b6b0-c9b539e98bbc"
+  }
+]

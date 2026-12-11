@@ -1,0 +1,8 @@
+# GPU Harbor 功能文档
+
+- [管理员密码、强制首次改密与 SSH 重置](admin-passwords.md)
+- [新 Ubuntu 机器部署 K8s、HAMi 与后台](../docs/new-host-ubuntu.md)
+- [原部署运维说明](../docs/operations.md)
+- [原版本验收记录](../docs/acceptance.md)
+
+仓库中的维护技能位于 [skills/hami-gpu-lab](../skills/hami-gpu-lab/SKILL.md)。历史验收截图不代表当前机器实时状态。

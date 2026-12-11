@@ -1,0 +1,6 @@
+NAME                             READY   STATUS    RESTARTS   AGE    IP            NODE   NOMINATED NODE   READINESS GATES
+nim-phi4-mini-79677c847b-wjg25   2/2     Running   0          4m6s   10.244.0.34   hami   <none>           <none>
+nim-qwen3-4b-65f8dd8555-h89b6    2/2     Running   0          4m6s   10.244.0.33   hami   <none>           <none>
+GPU 0: NVIDIA RTX PRO 4500 Blackwell Server Edition (UUID: GPU-3c47a601-88cf-94e5-5e29-1ae442f95da9)
+  MIG 1g.16gb     Device  0: (UUID: MIG-262ed78c-beb8-57c2-b6b0-c9b539e98bbc)
+  MIG 1g.16gb     Device  1: (UUID: MIG-038a4a95-e3fc-5dd6-b01c-e1d0a6df5bf8)

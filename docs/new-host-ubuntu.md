@@ -198,11 +198,7 @@ curl --noproxy '*' -fsS http://127.0.0.1:18080/healthz
 - K8s context：`hami`；模型 namespace：`nim-models`。
 - 上游凭证默认路径：`$HOME/k8s-setup/nim-mig/api-keys.json`。
 
-首次管理员凭证在本机终端查看，不发到聊天、工单或仓库：
-
-```bash
-cat "$HOME/apps/gpu-harbor/data/admin-credentials.json"
-```
+全新安装使用 `admin/admin` 登录，页面会强制要求更改密码；新版不生成明文凭证文件。已有安装升级仍使用原密码，首次访问要求改密一次。忘记密码走 [SSH 恢复流程](../doc/admin-passwords.md)，不要删除数据库。
 
 若使用其他 context/凭证路径，通过 `sudo systemctl edit gpu-harbor.service` 添加：
 
@@ -266,7 +262,7 @@ ssh -J 跳板用户名@跳板IP -N \
 
 ## 9. 迁移数据与验收
 
-仅安装新后台会生成新账号和空数据库。要保留旧用户、Key 授权、历史记录，需要从旧机器单独制作 SQLite 一致性备份，并在新后台停止期间恢复到它的 `CONSOLE_DATA`，保留正确所有者及 0600/0700 权限，然后启动服务。不要直接复制运行中 SQLite 的单个主文件，不在 GitHub 放数据库/凭证；旧机器完整 Key 丢失时，数据库摘要无法恢复明文 Key。
+仅安装新后台会生成默认 admin/admin 和空数据库，并要求首次改密。要保留旧用户、Key 授权、历史记录，需要从旧机器单独制作 SQLite 一致性备份，并在新后台停止期间恢复到它的 `CONSOLE_DATA`，保留正确所有者及 0600/0700 权限，然后启动服务。不要直接复制运行中 SQLite 的单个主文件，不在 GitHub 放数据库/凭证；旧机器完整 Key 丢失时，数据库摘要无法恢复明文 Key。
 
 验收顺序：healthz 正常 → 登录正常 → 节点/GPU/模型总览无采集错误 → 真实 NIM ready → 创建客户端 Key → 真实推理成功 → 最后验证有维护授权的启停/分配操作。仅网页 HTTP 200 不代表全部完成。
 

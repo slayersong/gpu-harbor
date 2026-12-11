@@ -1,0 +1,111 @@
+assetsService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+auditService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+authorization:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+bffService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+cliExposer:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+clusterService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+frontend:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+global:
+  domain: runai.127.0.0.1.sslip.io
+  ingress:
+    ingressClass: nginx
+identityManager:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+identityProviderReconciler:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+keycloakx:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+metricsService:
+  resources:
+    requests:
+      cpu: 100m
+nats:
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+notificationsService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+orgUnitService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+policyService:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+postgresql:
+  primary:
+    resources:
+      requests:
+        cpu: 500m
+        memory: 1Gi
+tenantsManager:
+  config:
+    adminUsername: horde@local.test
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+thanos:
+  receive:
+    persistence:
+      size: 10Gi
+    tsdbRetention: 2d
+traefik:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+workloads:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+workloadsHelper:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi

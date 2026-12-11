@@ -1,0 +1,251 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nim-qwen3-4b
+  namespace: nim-models
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nim-qwen3-4b
+  template:
+    metadata:
+      labels:
+        app: nim-qwen3-4b
+      annotations:
+        nvidia.com/vgpu-mode: mig
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: nim
+        image: nvcr.io/nim/nvidia/vllm-model-free-nim:2.1.6
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: NIM_MODEL_PATH
+          value: /models/qwen3-4b
+        - name: NIM_SERVED_MODEL_NAME
+          value: Qwen/Qwen3-4B-Instruct-2507
+        - name: NIM_MAX_MODEL_LEN
+          value: '4096'
+        - name: NIM_TENSOR_PARALLEL_SIZE
+          value: '1'
+        - name: NIM_PIPELINE_PARALLEL_SIZE
+          value: '1'
+        - name: NIM_CACHE_PATH
+          value: /opt/nim/.cache
+        - name: NIM_PASSTHROUGH_ARGS
+          value: --gpu-memory-utilization 0.85 --max-num-seqs 2 --max-num-batched-tokens
+            4096 --enforce-eager
+        - name: HF_HUB_OFFLINE
+          value: '1'
+        - name: VLLM_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: nim-qwen3-4b-auth
+              key: api-key
+        ports:
+        - name: nim-internal
+          containerPort: 8000
+        resources:
+          requests:
+            cpu: '1'
+            memory: 8Gi
+          limits:
+            memory: 12Gi
+            nvidia.com/gpu: 1
+            nvidia.com/gpumem: 16032
+        volumeMounts:
+        - name: models
+          mountPath: /models
+          readOnly: true
+        - name: cache
+          mountPath: /opt/nim/.cache
+        - name: shm
+          mountPath: /dev/shm
+      - name: api-gateway
+        image: nginx:stable-alpine
+        ports:
+        - name: api
+          containerPort: 8080
+        volumeMounts:
+        - name: auth
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf
+          readOnly: true
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: api
+          periodSeconds: 10
+          timeoutSeconds: 5
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: api
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 180
+      volumes:
+      - name: models
+        hostPath:
+          path: /data/nim-models
+          type: Directory
+      - name: cache
+        hostPath:
+          path: /data/nim-cache/qwen3-4b
+          type: DirectoryOrCreate
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 2Gi
+      - name: auth
+        secret:
+          secretName: nim-qwen3-4b-auth
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nim-qwen3-4b
+  namespace: nim-models
+spec:
+  type: NodePort
+  selector:
+    app: nim-qwen3-4b
+  ports:
+  - name: api
+    port: 8080
+    targetPort: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nim-phi4-mini
+  namespace: nim-models
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: nim-phi4-mini
+  template:
+    metadata:
+      labels:
+        app: nim-phi4-mini
+      annotations:
+        nvidia.com/vgpu-mode: mig
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: nim
+        image: nvcr.io/nim/nvidia/vllm-model-free-nim:2.1.6
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: NIM_MODEL_PATH
+          value: /models/phi4-mini
+        - name: NIM_SERVED_MODEL_NAME
+          value: microsoft/Phi-4-mini-instruct
+        - name: NIM_MAX_MODEL_LEN
+          value: '4096'
+        - name: NIM_TENSOR_PARALLEL_SIZE
+          value: '1'
+        - name: NIM_PIPELINE_PARALLEL_SIZE
+          value: '1'
+        - name: NIM_CACHE_PATH
+          value: /opt/nim/.cache
+        - name: NIM_PASSTHROUGH_ARGS
+          value: --gpu-memory-utilization 0.85 --max-num-seqs 2 --max-num-batched-tokens
+            4096 --enforce-eager
+        - name: HF_HUB_OFFLINE
+          value: '1'
+        - name: VLLM_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: nim-phi4-mini-auth
+              key: api-key
+        ports:
+        - name: nim-internal
+          containerPort: 8000
+        resources:
+          requests:
+            cpu: '1'
+            memory: 8Gi
+          limits:
+            memory: 12Gi
+            nvidia.com/gpu: 1
+            nvidia.com/gpumem: 16032
+        volumeMounts:
+        - name: models
+          mountPath: /models
+          readOnly: true
+        - name: cache
+          mountPath: /opt/nim/.cache
+        - name: shm
+          mountPath: /dev/shm
+      - name: api-gateway
+        image: nginx:stable-alpine
+        ports:
+        - name: api
+          containerPort: 8080
+        volumeMounts:
+        - name: auth
+          mountPath: /etc/nginx/nginx.conf
+          subPath: nginx.conf
+          readOnly: true
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: api
+          periodSeconds: 10
+          timeoutSeconds: 5
+        startupProbe:
+          httpGet:
+            path: /healthz
+            port: api
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 180
+      volumes:
+      - name: models
+        hostPath:
+          path: /data/nim-models
+          type: Directory
+      - name: cache
+        hostPath:
+          path: /data/nim-cache/phi4-mini
+          type: DirectoryOrCreate
+      - name: shm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 2Gi
+      - name: auth
+        secret:
+          secretName: nim-phi4-mini-auth
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nim-phi4-mini
+  namespace: nim-models
+spec:
+  type: NodePort
+  selector:
+    app: nim-phi4-mini
+  ports:
+  - name: api
+    port: 8080
+    targetPort: api

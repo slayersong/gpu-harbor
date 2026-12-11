@@ -1,0 +1,12 @@
+{
+  "qwen3-4b": {
+    "repo": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "weights_bytes": 8045591552
+  },
+  "phi4-mini": {
+    "repo": "microsoft/Phi-4-mini-instruct",
+    "revision": "cfbefacb99257ffa30c83adab238a50856ac3083",
+    "weights_bytes": 7672043520
+  }
+}

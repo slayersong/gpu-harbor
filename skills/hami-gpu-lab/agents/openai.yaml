@@ -1,0 +1,3 @@
+interface:
+  display_name: "HAMi GPU 实验环境"
+  short_description: "部署和排查 Ubuntu 上的 HAMi GPU 共享集群与可视化监控界面"

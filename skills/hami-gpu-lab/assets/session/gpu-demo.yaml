@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hami-gpu-demo
+  namespace: hami-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: hami-gpu-demo
+  template:
+    metadata:
+      labels:
+        app: hami-gpu-demo
+    spec:
+      containers:
+      - name: gpu
+        image: python:3.12-slim-bookworm
+        command: ["sleep", "infinity"]
+        resources:
+          limits:
+            nvidia.com/gpu: 1
+            nvidia.com/gpumem: 2048
+            nvidia.com/gpucores: 20

@@ -54,10 +54,15 @@ def rig(tmp_path, monkeypatch):
 
     app = create_app(tmp_path / 'db', cluster, httpx.MockTransport(upstream), poll=False)
     with TestClient(app) as client:
-        creds = json.loads((tmp_path / 'db/admin-credentials.json').read_text())
+        creds = {'username': 'admin', 'password': 'admin'}
         response = client.post('/api/login', json=creds, headers={'X-Harbor-Client': 'console'})
         assert response.status_code == 200
         headers = {'X-Harbor-Client': 'console', 'X-CSRF-Token': response.json()['csrf']}
+        password = 'Test-console-password-2026'
+        changed = client.post('/api/password', json={'current_password': 'admin', 'new_password': password, 'confirm_password': password}, headers=headers)
+        assert changed.status_code == 200
+        response = client.post('/api/login', json={'username': 'admin', 'password': password}, headers={'X-Harbor-Client': 'console'})
+        headers['X-CSRF-Token'] = response.json()['csrf']
         yield client, headers, app.state.store, cluster, requests
 
 

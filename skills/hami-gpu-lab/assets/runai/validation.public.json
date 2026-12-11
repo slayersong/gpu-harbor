@@ -1,0 +1,85 @@
+{
+  "checked_at_utc": "2026-11-22T15:04:06.169179+00:00",
+  "runai_conditions": [
+    {
+      "lastTransitionTime": "2026-11-22T14:57:52Z",
+      "message": "Reconciliation completed successfully",
+      "observedGeneration": 7,
+      "reason": "reconciled",
+      "status": "True",
+      "type": "Reconciled"
+    },
+    {
+      "lastTransitionTime": "2026-11-22T14:57:50Z",
+      "message": "Dependencies are fulfilled",
+      "observedGeneration": 7,
+      "reason": "dependencies_fulfilled",
+      "status": "True",
+      "type": "DependenciesFulfilled"
+    },
+    {
+      "lastTransitionTime": "2026-11-22T14:57:52Z",
+      "message": "Resources Deployed",
+      "observedGeneration": 7,
+      "reason": "deployed",
+      "status": "True",
+      "type": "Deployed"
+    },
+    {
+      "lastTransitionTime": "2026-11-22T14:57:52Z",
+      "message": "System Available",
+      "observedGeneration": 7,
+      "reason": "available",
+      "status": "True",
+      "type": "Available"
+    }
+  ],
+  "skipDependencyChecks": false,
+  "prometheus_address": "http://prometheus-operated.runai.svc:9090",
+  "nim_replicas": {
+    "nim-phi4-mini": 0,
+    "nim-qwen3-4b": 0
+  },
+  "helm": [
+    {
+      "name": "hami",
+      "namespace": "kube-system",
+      "revision": "3",
+      "status": "deployed",
+      "chart": "hami-2.11.0",
+      "app_version": "2.11.0"
+    },
+    {
+      "name": "hami-dcgm",
+      "namespace": "hami-webui",
+      "revision": "1",
+      "status": "deployed",
+      "chart": "dcgm-exporter-4.9.0",
+      "app_version": "4.9.0"
+    },
+    {
+      "name": "hami-webui",
+      "namespace": "hami-webui",
+      "revision": "2",
+      "status": "deployed",
+      "chart": "hami-webui-2.0.0",
+      "app_version": "2.0.0"
+    },
+    {
+      "name": "runai-backend",
+      "namespace": "runai-backend",
+      "revision": "3",
+      "status": "deployed",
+      "chart": "control-plane-3.0.26",
+      "app_version": "3.0.26"
+    },
+    {
+      "name": "runai-cluster",
+      "namespace": "runai",
+      "revision": "2",
+      "status": "deployed",
+      "chart": "runai-cluster-3.0.26",
+      "app_version": "3.0.26"
+    }
+  ]
+}

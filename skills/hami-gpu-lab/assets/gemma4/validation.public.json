@@ -1,0 +1,80 @@
+{
+  "checked_at_utc": "2026-12-04T14:48:48Z",
+  "readiness": 200,
+  "models_without_key": 401,
+  "models_with_key": 200,
+  "models": {
+    "object": "list",
+    "data": [
+      {
+        "id": "google/gemma-4-26b-a4b-it",
+        "object": "model",
+        "created": 1796395728,
+        "owned_by": "vllm",
+        "root": "/opt/nim/.cache/tmp/nim_52cnz9qv",
+        "parent": null,
+        "max_model_len": 4096,
+        "permission": [
+          {
+            "id": "modelperm-83c9894dbc571bc6",
+            "object": "model_permission",
+            "created": 1796395728,
+            "allow_create_engine": false,
+            "allow_sampling": true,
+            "allow_logprobs": true,
+            "allow_search_indices": false,
+            "allow_view": true,
+            "allow_fine_tuning": false,
+            "organization": "*",
+            "group": null,
+            "is_blocking": false
+          }
+        ]
+      }
+    ]
+  },
+  "chat_status": 200,
+  "response": {
+    "id": "chatcmpl-b5bbe451d8324fe2",
+    "object": "chat.completion",
+    "created": 1796395728,
+    "model": "google/gemma-4-26b-a4b-it",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "我是 Gemma 4，由 Google DeepMind 开发的大型语言模型。我能够理解并处理文本与图像信息，并以文本形式为您提供帮助。",
+          "refusal": null,
+          "annotations": null,
+          "audio": null,
+          "function_call": null,
+          "reasoning": null
+        },
+        "logprobs": null,
+        "finish_reason": "stop",
+        "stop_reason": 106,
+        "token_ids": null,
+        "routed_experts": null
+      }
+    ],
+    "service_tier": null,
+    "system_fingerprint": "vllm-0.32.0-68e7bb2e",
+    "usage": {
+      "prompt_tokens": 27,
+      "total_tokens": 61,
+      "completion_tokens": 34,
+      "prompt_tokens_details": null,
+      "completion_tokens_details": null
+    },
+    "prompt_logprobs": null,
+    "prompt_token_ids": null,
+    "prompt_text": null,
+    "kv_transfer_params": null,
+    "ec_transfer_params": null,
+    "metrics": null
+  },
+  "elapsed_seconds": 4.66,
+  "/docs": 200,
+  "/openapi.json": 200
+}

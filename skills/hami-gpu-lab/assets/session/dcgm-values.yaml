@@ -1,0 +1,6 @@
+nodeSelector:
+  gpu: "on"
+serviceMonitor:
+  enabled: true
+  additionalLabels:
+    jobRelease: hami-webui-prometheus

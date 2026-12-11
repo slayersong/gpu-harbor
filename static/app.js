@@ -1,4 +1,24 @@
 'use strict';
+function passwordForm(){
+ return `<form class="password-form"><label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="256" required></label><label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><p class="inline-note">12～128 个字符，不能与当前密码相同，首尾不能有空白。修改后所有管理会话退出，模型和 ComfyUI API Key 保留。</p><p class="form-error" role="alert"></p><button class="primary" type="submit">修改密码并重新登录</button></form>`;
+}
+function wirePasswordForm(root){
+ const form=$('.password-form',root);
+ form.onsubmit=async e=>{e.preventDefault();const button=$('button[type=submit]',form),error=$('.form-error',form);error.textContent='';const values=Object.fromEntries(new FormData(form));if(values.new_password!==values.confirm_password){error.textContent='两次输入的新密码不一致';return}button.disabled=true;try{const result=await post('/api/password',values);form.reset();showLogin();toast(result.bootstrap_file_removed?'密码已修改，请使用新密码登录':'密码已修改；旧初始密码文件未能清理，请通过 SSH 检查权限',!result.bootstrap_file_removed)}catch(e){error.textContent=e.message}finally{button.disabled=false}};
+}
+function showPasswordRequired(){
+ mustChangePassword=true;data=null;$('#login-screen').hidden=true;$('#workspace').hidden=true;modal.close();$('#password-screen').hidden=false;
+ const root=$('#required-password-form');if(!root.querySelector('form')){root.innerHTML=passwordForm();wirePasswordForm(root)}
+}
+function renderSecurity(){
+ $('#crumb').textContent='账号与安全';document.querySelectorAll('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page==='security'));
+ if($('#security-password-form'))return;
+ content.innerHTML=heading('ACCOUNT SECURITY','账号与安全','管理员密码只用于后台登录，与 ComfyUI 的 API Key 独立。')+panel('修改管理员密码','01','<div id="security-password-form" class="security-form-wrap">'+passwordForm()+'</div>')+'<button class="text-button" data-action="forgot-password">查看忘记密码恢复流程</button>';
+ wirePasswordForm($('#security-password-form'));
+}
+function forgotPassword(){
+ openModal('通过 SSH 恢复管理员密码',`<p>请由有服务器权限的管理员通过 SSH 登录，并使用服务实际的 CONSOLE_DATA 目录运行恢复工具。密码在终端隐藏输入，网页不会显示或发送新密码。</p><p>当前 horde 实验服务器：</p><pre>cd /home/horde/k8s-setup/gpu-console/app\n../venv/bin/python -m gpuconsole.admin --data-dir ../data reset-admin-password</pre><p>新机器按默认安装脚本部署：</p><pre>cd ~/apps/gpu-harbor\n.venv/bin/python -m gpuconsole.admin --data-dir ./data reset-admin-password</pre><p class="inline-note">不同安装的路径可能不同，请先核对 systemctl cat gpu-harbor.service。重置后所有管理会话失效，客户端 API Key 和模型保留；重置不会恢复成 admin/admin。</p>`);
+}
 const $ = (s, root=document) => root.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '尚未使用';
@@ -6,9 +26,9 @@ const relative = ts => !ts ? '尚未使用' : Date.now()/1000-ts < 60 ? '刚刚'
 const gb = n => n == null ? '—' : (n/1024**3).toFixed(1);
 const num = (n, digits=0) => n == null ? '—' : Number(n).toLocaleString('zh-CN',{maximumFractionDigits:digits});
 const statusNames={ready:'运行中',stopped:'已暂停',starting:'启动中',stopping:'停止中'};
-const pageNames={overview:'总览',resources:'GPU 资源',models:'模型服务',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南'};
+const pageNames={overview:'总览',resources:'GPU 资源',models:'模型服务',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南',security:'账号与安全'};
 const actionNames={start:'启动服务',stop:'暂停服务',assign:'分配 GPU'};
-let csrf='', data=null, logs={calls:[],audit:[]}, refreshing=false, toastTimer, newKey='';
+let mustChangePassword=false, csrf='', data=null, logs={calls:[],audit:[]}, refreshing=false, toastTimer, newKey='';
 const content=$('#content'), modal=$('#modal');
 const currentPage=()=>pageNames[location.hash.slice(1)] ? location.hash.slice(1) : 'overview';
 const tag=(text,kind='')=>`<span class="tag ${kind}">${esc(text)}</span>`;
@@ -21,14 +41,15 @@ async function api(path, options={}){
  const value=await response.json().catch(()=>({detail:'服务返回了无效响应'}));
  if(!response.ok){
   if(response.status===401 && path!=='/api/login') showLogin();
+  if(response.status===403 && value.detail==='首次登录或升级后必须先修改管理员密码') showPasswordRequired();
   throw new Error(typeof value.detail==='string'?value.detail:response.status===422?'请检查表单字段及数值范围':'请求失败');
  }
  return value;
 }
 const post=(path,body={})=>api(path,{method:'POST',body:JSON.stringify(body)});
 function toast(message,error=false){const el=$('#toast');el.textContent=message;el.className='visible'+(error?' error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.className='',4500)}
-function showLogin(){$('#workspace').hidden=true;$('#login-screen').hidden=false;csrf='';data=null;modal.close();newKey=''}
-function showWorkspace(){$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取服务器状态…</div>';refresh()}
+function showLogin(){mustChangePassword=false;$('#password-screen').hidden=true;$('#required-password-form').innerHTML='';$('#workspace').hidden=true;$('#login-screen').hidden=false;csrf='';data=null;modal.close();newKey=''}
+function showWorkspace(){if(mustChangePassword){showPasswordRequired();return}$('#password-screen').hidden=true;$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取服务器状态…</div>';refresh()}
 function heading(kicker,title,subtitle,actions=''){return `<div class="page-heading"><div><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="heading-actions">${actions}</div></div>`}
 function panel(title,index,body,extra=''){return `<section class="panel"><div class="panel-head"><div class="panel-title"><span class="index">${index}</span><h2>${esc(title)}</h2></div>${extra}</div>${body}</section>`}
 function modelById(id){return data?.cluster.models.find(m=>m.id===id)}
@@ -99,11 +120,12 @@ function render(){
  $('#connection-label').textContent=stale?'采样异常':'实时连接';
  $('.live-label .status-dot').style.background=stale?'var(--amber)':'var(--mint)';
  $('#sample-time').textContent=data.cluster.sampled_at?'最近采样 '+new Date(data.cluster.sampled_at*1000).toLocaleTimeString('zh-CN')+' · 每 10 秒更新':'等待首次采样';
+ if(page==='security'){renderSecurity();return}
  const warning=stale?'<div class="notice danger">⚠ '+esc(data.cluster.errors.join('；')||'数据已过期，请检查集群连接')+'</div>':'';
  content.innerHTML=warning+({overview,resources,models,clients,keys,activity,connect}[page])();
 }
 async function refresh(){
- if(refreshing||!csrf)return;
+ if(refreshing||!csrf||mustChangePassword)return;
  refreshing=true;
  try{const [o,l]=await Promise.all([api('/api/overview'),api('/api/calls')]);data=o;logs=l;if(!modal.open)render()}catch(e){if(csrf)toast(e.message,true)}finally{refreshing=false}
 }
@@ -137,7 +159,9 @@ document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-action]');if(!b||b.disabled)return;
  try{
   const action=b.dataset.action,id=b.dataset.id;
-  if(action==='close')closeModal();
+  if(action==='forgot-password')forgotPassword();
+  else if(action==='security-logout'){try{await post('/api/logout')}finally{showLogin()}}
+  else if(action==='close')closeModal();
   else if(action==='refresh'){await refresh();toast('状态已刷新')}
   else if(action==='new-client')newClient();
   else if(action==='new-key')newKeyDialog(id);
@@ -149,10 +173,10 @@ document.addEventListener('click',async e=>{
   else if(action==='copy-base'){await navigator.clipboard.writeText(location.origin+'/v1');toast('接口地址已复制')}
  }catch(error){toast(error.message,true)}
 });
-$('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button',e.target);b.disabled=true;$('#login-error').textContent='';try{const f=new FormData(e.target);const r=await post('/api/login',{username:f.get('username'),password:f.get('password')});csrf=r.csrf;$('input[name=password]',e.target).value='';showWorkspace()}catch(error){$('#login-error').textContent=error.message}finally{b.disabled=false}};
+$('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button',e.target);b.disabled=true;$('#login-error').textContent='';try{const f=new FormData(e.target);const r=await post('/api/login',{username:f.get('username'),password:f.get('password')});csrf=r.csrf;mustChangePassword=r.must_change_password;$('input[name=password]',e.target).value='';showWorkspace()}catch(error){$('#login-error').textContent=error.message}finally{b.disabled=false}};
 $('#logout').onclick=async()=>{try{await post('/api/logout')}finally{showLogin()}};
 modal.addEventListener('close',()=>{newKey=''});
 window.addEventListener('hashchange',()=>{if(data&&!modal.open)render()});
 setInterval(()=>{$('#clock').textContent=new Date().toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})+' / '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})},1000);
 setInterval(refresh,10000);
-(async()=>{try{const s=await api('/api/session');csrf=s.csrf;showWorkspace()}catch{showLogin()}})();
+(async()=>{try{const s=await api('/api/session');csrf=s.csrf;mustChangePassword=s.must_change_password;showWorkspace()}catch{showLogin()}})();

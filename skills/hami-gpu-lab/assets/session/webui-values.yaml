@@ -1,0 +1,27 @@
+service:
+  type: NodePort
+  port: 3000
+dcgm-exporter:
+  enabled: false
+kube-prometheus-stack:
+  enabled: true
+  fullnameOverride: hami-monitoring
+  crds:
+    enabled: true
+  prometheusOperator:
+    enabled: true
+  kube-state-metrics:
+    metricLabelsAllowlist:
+      - nodes=[gpu]
+  prometheus:
+    prometheusSpec:
+      retention: 2d
+      resources:
+        requests:
+          cpu: 100m
+          memory: 512Mi
+        limits:
+          memory: 2Gi
+      serviceMonitorSelector:
+        matchLabels:
+          jobRelease: hami-webui-prometheus

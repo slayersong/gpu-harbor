@@ -1,0 +1,114 @@
+devices:
+  nvidia:
+    deviceSplitCount: 2
+    deviceMemoryScaling: 1
+    deviceCoreScaling: 1
+    adoptExistingMIGInstances: true
+    migProfileAllowlist:
+    - models:
+      - RTX PRO 4500 Blackwell Server Edition
+      - NVIDIA RTX PRO 4500 Blackwell Server Edition
+      profiles:
+      - 1g.16gb
+devicePlugin:
+  reportNodeCapacity: true
+  nodeConfiguration:
+    config: '{"nodeconfig": [{"name": "hami", "operatingmode": "mig", "devicesplitcount":
+      2, "devicememoryscaling": 1, "devicecorescaling": 1, "reportnodecapacity": true,
+      "migstrategy": "none"}]}'
+  service:
+    type: ClusterIP
+  monitor:
+    migInstanceAccess: true
+scheduler:
+  replicas: 1
+  service:
+    type: ClusterIP
+device-config:
+  content: "nvidia:\n  resourceCountName: nvidia.com/gpu\n  resourceMemoryName: nvidia.com/gpumem\n\
+    \  resourceMemoryPercentageName: nvidia.com/gpumem-percentage\n  resourceCoreName:\
+    \ nvidia.com/gpucores\n  resourcePriorityName: nvidia.com/priority\n  overwriteEnv:\
+    \ false\n  defaultMemory: 0\n  defaultCores: 0\n  defaultGPUNum: 1\n  preConfiguredDeviceMemory:\
+    \ 0\n  memoryFactor: 1\n  deviceSplitCount: 2\n  deviceMemoryScaling: 1\n  deviceCoreScaling:\
+    \ 1\n  enableNumaTopology: false\n  gpuCorePolicy: default\n  libCudaLogLevel:\
+    \ 1\n  limitDelivery: file\n  runtimeClassName: ''\n  adoptExistingMIGInstances:\
+    \ true\n  migProfileAllowlist:\n  - models:\n    - RTX PRO 4500 Blackwell Server\
+    \ Edition\n    - NVIDIA RTX PRO 4500 Blackwell Server Edition\n    profiles:\n\
+    \    - 1g.16gb\ncambricon:\n  resourceCountName: cambricon.com/vmlu\n  resourceMemoryName:\
+    \ cambricon.com/mlu.smlu.vmemory\n  resourceCoreName: cambricon.com/mlu.smlu.vcore\n\
+    hygon:\n  resourceCountName: hygon.com/hcunum\n  resourceMemoryName: hygon.com/hcumem\n\
+    \  resourceCoreName: hygon.com/hcucores\n  memoryFactor: 1\nmetax:\n  resourceCountName:\
+    \ metax-tech.com/gpu\n  resourceVCountName: metax-tech.com/sgpu\n  resourceVMemoryName:\
+    \ metax-tech.com/vmemory\n  resourceVCoreName: metax-tech.com/vcore\n  sgpuTopologyAware:\
+    \ false\nenflame:\n  resourceNameGCU: enflame.com/gcu\n  resourceNameDRSGCU: enflame.com/drs-gcu\n\
+    \  resourceNameGCUMemory: enflame.com/gcu-memory\n  resourceNameGCUCore: enflame.com/gcu-core\n\
+    mthreads:\n  resourceCountName: mthreads.com/vgpu\n  resourceMemoryName: mthreads.com/sgpu-memory\n\
+    \  resourceCoreName: mthreads.com/sgpu-core\n  memoryPerCard:\n  - 96\niluvatars:\n\
+    - chipName: MR-V100\n  commonWord: MR-V100\n  resourceCoreName: iluvatar.ai/MR-V100.vCore\n\
+    \  resourceCountName: iluvatar.ai/MR-V100-vgpu\n  resourceMemoryName: iluvatar.ai/MR-V100.vMem\n\
+    - chipName: MR-V100A\n  commonWord: MR-V100A\n  resourceCoreName: iluvatar.ai/MR-V100A.vCore\n\
+    \  resourceCountName: iluvatar.ai/MR-V100A-vgpu\n  resourceMemoryName: iluvatar.ai/MR-V100A.vMem\n\
+    - chipName: MR-V50\n  commonWord: MR-V50\n  resourceCoreName: iluvatar.ai/MR-V50.vCore\n\
+    \  resourceCountName: iluvatar.ai/MR-V50-vgpu\n  resourceMemoryName: iluvatar.ai/MR-V50.vMem\n\
+    - chipName: MR-V50A\n  commonWord: MR-V50A\n  resourceCoreName: iluvatar.ai/MR-V50A.vCore\n\
+    \  resourceCountName: iluvatar.ai/MR-V50A-vgpu\n  resourceMemoryName: iluvatar.ai/MR-V50A.vMem\n\
+    - chipName: BI-V150\n  commonWord: BI-V150\n  resourceCoreName: iluvatar.ai/BI-V150.vCore\n\
+    \  resourceCountName: iluvatar.ai/BI-V150-vgpu\n  resourceMemoryName: iluvatar.ai/BI-V150.vMem\n\
+    - chipName: BI-V100\n  commonWord: BI-V100\n  resourceCoreName: iluvatar.ai/BI-V100.vCore\n\
+    \  resourceCountName: iluvatar.ai/BI-V100-vgpu\n  resourceMemoryName: iluvatar.ai/BI-V100.vMem\n\
+    kunlun:\n  resourceCountName: kunlunxin.com/xpu\n  resourceVCountName: kunlunxin.com/vxpu\n\
+    \  resourceVMemoryName: kunlunxin.com/vxpu-memory\nawsneuron:\n  resourceCountName:\
+    \ aws.amazon.com/neuron\n  resourceCoreName: aws.amazon.com/neuroncore\namd:\n\
+    \  resourceCountName: amd.com/gpu\n  resourceCoreName: amd.com/gpucores\n  resourceMemoryName:\
+    \ amd.com/gpumem\n  defaultGPUNum: 1\n  defaultMemory: 0\n  defaultCores: 0\n\
+    \  resourceMemoryPercentageName: amd.com/gpumem-percentage\n  runtimeClassName:\
+    \ ''\nvastai:\n  resourceCountName: vastaitech.com/va\nbiren:\n  resourceCountName:\
+    \ birentech.com/gpu\nvnpus:\n  deviceSplitCount: 10\n  hamiVnpuMode: template\n\
+    \  enpuPolicy: elastic\n  overwriteEnv: false\n  runtimeClassName: ''\n  configs:\n\
+    \  - aiCore: 30\n    chipName: 910A\n    commonWord: Ascend910A\n    memoryAllocatable:\
+    \ 32768\n    memoryCapacity: 32768\n    memoryFactor: 1\n    resourceCoreName:\
+    \ huawei.com/Ascend910A-core\n    resourceMemoryName: huawei.com/Ascend910A-memory\n\
+    \    resourceName: huawei.com/Ascend910A\n    templates:\n    - aiCore: 2\n  \
+    \    memory: 2184\n      name: vir02\n    - aiCore: 4\n      memory: 4369\n  \
+    \    name: vir04\n    - aiCore: 8\n      memory: 8738\n      name: vir08\n   \
+    \ - aiCore: 16\n      memory: 17476\n      name: vir16\n  - aiCPU: 6\n    aiCore:\
+    \ 24\n    chipName: 910B2\n    commonWord: Ascend910B2\n    memoryAllocatable:\
+    \ 65536\n    memoryCapacity: 65536\n    memoryFactor: 1\n    resourceCoreName:\
+    \ huawei.com/Ascend910B2-core\n    resourceMemoryName: huawei.com/Ascend910B2-memory\n\
+    \    resourceName: huawei.com/Ascend910B2\n    templates:\n    - aiCPU: 1\n  \
+    \    aiCore: 3\n      memory: 8192\n      name: vir03_1c_8g\n    - aiCPU: 1\n\
+    \      aiCore: 6\n      memory: 16384\n      name: vir06_1c_16g\n    - aiCPU:\
+    \ 3\n      aiCore: 12\n      memory: 32768\n      name: vir12_3c_32g\n  - aiCPU:\
+    \ 7\n    aiCore: 20\n    chipName: 910B3\n    commonWord: Ascend910B3\n    memoryAllocatable:\
+    \ 65536\n    memoryCapacity: 65536\n    memoryFactor: 1\n    resourceCoreName:\
+    \ huawei.com/Ascend910B3-core\n    resourceMemoryName: huawei.com/Ascend910B3-memory\n\
+    \    resourceName: huawei.com/Ascend910B3\n    templates:\n    - aiCPU: 1\n  \
+    \    aiCore: 5\n      memory: 16384\n      name: vir05_1c_16g\n    - aiCPU: 3\n\
+    \      aiCore: 10\n      memory: 32768\n      name: vir10_3c_32g\n  - aiCPU: 7\n\
+    \    aiCore: 20\n    chipName: 910B4-1\n    commonWord: Ascend910B4-1\n    memoryAllocatable:\
+    \ 65536\n    memoryCapacity: 65536\n    memoryFactor: 1\n    resourceCoreName:\
+    \ huawei.com/Ascend910B4-1-core\n    resourceMemoryName: huawei.com/Ascend910B4-1-memory\n\
+    \    resourceName: huawei.com/Ascend910B4-1\n    templates:\n    - aiCPU: 1\n\
+    \      aiCore: 5\n      memory: 16384\n      name: vir05_1c_16g\n    - aiCPU:\
+    \ 3\n      aiCore: 10\n      memory: 32768\n      name: vir10_3c_32g\n  - aiCPU:\
+    \ 7\n    aiCore: 20\n    chipName: 910B4\n    commonWord: Ascend910B4\n    memoryAllocatable:\
+    \ 32768\n    memoryCapacity: 32768\n    memoryFactor: 1\n    resourceCoreName:\
+    \ huawei.com/Ascend910B4-core\n    resourceMemoryName: huawei.com/Ascend910B4-memory\n\
+    \    resourceName: huawei.com/Ascend910B4\n    templates:\n    - aiCPU: 1\n  \
+    \    aiCore: 5\n      memory: 8192\n      name: vir05_1c_8g\n    - aiCPU: 3\n\
+    \      aiCore: 10\n      memory: 16384\n      name: vir10_3c_16g\n  - aiCPU: 7\n\
+    \    aiCore: 8\n    chipName: 310P3\n    commonWord: Ascend310P\n    memoryAllocatable:\
+    \ 21527\n    memoryCapacity: 24576\n    memoryFactor: 1\n    resourceCoreName:\
+    \ huawei.com/Ascend310P-core\n    resourceMemoryName: huawei.com/Ascend310P-memory\n\
+    \    resourceName: huawei.com/Ascend310P\n    templates:\n    - aiCPU: 1\n   \
+    \   aiCore: 1\n      memory: 3072\n      name: vir01\n    - aiCPU: 2\n      aiCore:\
+    \ 2\n      memory: 6144\n      name: vir02\n    - aiCPU: 4\n      aiCore: 4\n\
+    \      memory: 12288\n      name: vir04\n  - aiCPU: 7\n    aiCore: 20\n    chipName:\
+    \ Ascend910\n    commonWord: Ascend910C\n    memoryAllocatable: 65536\n    memoryCapacity:\
+    \ 65536\n    resourceCoreName: huawei.com/Ascend910C-core\n    resourceMemoryName:\
+    \ huawei.com/Ascend910C-memory\n    resourceName: huawei.com/Ascend910C\n    superPod:\
+    \ true\n    templates:\n    - aiCPU: 1\n      aiCore: 5\n      memory: 16384\n\
+    \      name: vir05_1c_16g\n    - aiCPU: 3\n      aiCore: 10\n      memory: 32768\n\
+    \      name: vir10_3c_32g\n  - aiCore: 32\n    chipName: Ascend950DT\n    commonWord:\
+    \ Ascend950DT\n    memoryAllocatable: 98304\n    memoryCapacity: 98304\n    resourceName:\
+    \ huawei.com/Ascend950DT\n"

@@ -1,10 +1,14 @@
 # GPU Harbor / 算力管理后台
 
+[功能文档](doc/README.md) · [密码与恢复](doc/admin-passwords.md) · [维护 skill](skills/hami-gpu-lab/SKILL.md)
+
 **新机器安装入口：[Ubuntu 上安装 Kubernetes、HAMi 与 GPU Harbor](docs/new-host-ubuntu.md)**。适用于已安装 MIG/NIM 的机器；包含版本固定、基础安装命令、SSH 跨网段访问、模型接入限制与验收。已有 Docker NIM 不会自动被接管。
 
 第一版自托管管理后台。前端为原生 HTML / CSS / JavaScript，后端为 FastAPI + httpx，持久化使用 SQLite WAL。没有前端构建步骤、远程字体、追踪脚本或云端数据库。
 
 ## 已实现
+
+- 默认账号首次强制改密、账号与安全页面、交互式 SSH 密码重置；改密使所有管理员会话失效，保留客户端 Key。
 
 - 实时读取 NVIDIA GPU、既有 MIG、Kubernetes 节点预留、两个 NIM 模型的实际状态。
 - 将模型约束到指定物理 GPU，以 1 × 1g.16gb MIG 配额启动；具体 MIG UUID 由 HAMi 分配。
@@ -52,7 +56,7 @@ export NIM_CREDENTIALS=/home/horde/k8s-setup/nim-mig/api-keys.json
 .venv/bin/python -m uvicorn gpuconsole.main:app --host 127.0.0.1 --port 18080 --workers 1 --no-proxy-headers
 ```
 
-首次运行产生 `data/admin-credentials.json`，权限 0600；密码使用 scrypt 摘要存入 SQLite。会话与 Key 不使用管理员密码签名。
+全新安装默认 `admin/admin`，首次登录强制修改密码；新版本不生成明文初始密码文件。已有安装升级保留原密码并要求改密一次。详见 [密码管理与 SSH 恢复](doc/admin-passwords.md)。
 
 Windows 建立隧道：
 

@@ -1,0 +1,25 @@
+cluster:
+  uid: 73e3a2c4-9b19-4e59-b6a8-1764f2c024cc
+  url: runai.127.0.0.1.sslip.io
+clusterConfig:
+  device-plugin:
+    enabled: false
+  global:
+    ingress:
+      ingressClass: nginx
+    nvidiaDcgmExporter:
+      installedFromGpuOperator: false
+      namespace: hami-webui
+    prometheusService:
+      address: http://prometheus-operated.runai.svc:9090
+    runtime: docker
+  runai-container-toolkit:
+    enabled: false
+controlPlane:
+  url: runai.127.0.0.1.sslip.io
+global:
+  customCA:
+    enabled: true
+operands:
+  trainingOperator:
+    enabled: false

@@ -23,6 +23,13 @@ def verify_password(password, encoded):
     return hmac.compare_digest(password_hash(password, encoded.split(':')[0]), encoded)
 
 
+def validate_new_password(password):
+    if not 12 <= len(password) <= 128:
+        raise ValueError('新密码长度须为 12～128 个字符')
+    if password.strip() != password or password.casefold() == 'admin':
+        raise ValueError('新密码不能是 admin，首尾不能有空白')
+
+
 class Store:
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -42,6 +49,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT,ts REAL NOT NULL,action TEXT NOT NULL,detail TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS metrics (ts REAL PRIMARY KEY,payload TEXT NOT NULL);
             ''')
+            if 'auth_version' not in {r['name'] for r in db.execute('PRAGMA table_info(sessions)')}:
+                db.execute('ALTER TABLE sessions ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0')
             # A restarted single-worker process cannot still own a previous in-flight request.
             db.execute("UPDATE calls SET finished=?,status=503,error='gateway_restarted' WHERE finished IS NULL", (time.time(),))
         os.chmod(self.path, 0o600)
@@ -76,15 +85,52 @@ class Store:
         return rows[0]['value'] if rows else None
 
     def init_admin(self):
-        if self.setting('password_hash'):
-            return
-        password = 'Gh1!' + secrets.token_urlsafe(22)
         with self.connect() as db:
-            db.execute('INSERT INTO settings VALUES(?,?)', ('password_hash', password_hash(password)))
-            db.execute('INSERT INTO settings VALUES(?,?)', ('admin_name', 'admin'))
-        p = self.directory / 'admin-credentials.json'
-        p.write_text(json.dumps({'username': 'admin', 'password': password}, indent=2))
-        os.chmod(p, 0o600)
+            # Preserve existing passwords. Existing installations must change theirs once
+            # after upgrading because a plaintext bootstrap copy may still exist.
+            db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', ('password_hash', password_hash('admin')))
+            db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', ('admin_name', 'admin'))
+            db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', ('must_change_password', '1'))
+            db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', ('auth_version', '0'))
+
+    def login_session(self, username, password):
+        raw, csrf = secrets.token_urlsafe(36), secrets.token_urlsafe(24)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            settings = dict(db.execute('SELECT name,value FROM settings').fetchall())
+            if username != settings['admin_name'] or not verify_password(password, settings['password_hash']):
+                return None
+            db.execute('DELETE FROM sessions WHERE expires<?', (time.time(),))
+            db.execute('INSERT INTO sessions(token,expires,csrf,auth_version) VALUES(?,?,?,?)',
+                       (digest(raw), time.time() + 8 * 3600, csrf, int(settings['auth_version'])))
+        return raw, csrf
+
+    def change_password(self, new_password, current_password=None, session_token=None):
+        validate_new_password(new_password)
+        encoded = password_hash(new_password)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            settings = dict(db.execute('SELECT name,value FROM settings').fetchall())
+            if session_token is not None:
+                session = db.execute('SELECT auth_version,expires FROM sessions WHERE token=?', (session_token,)).fetchone()
+                if not session or session['expires'] <= time.time() or session['auth_version'] != int(settings['auth_version']):
+                    raise ValueError('会话已失效，请重新登录')
+            if current_password is not None and not verify_password(current_password, settings['password_hash']):
+                raise ValueError('当前密码不正确')
+            if verify_password(new_password, settings['password_hash']):
+                raise ValueError('新密码不能与当前密码相同')
+            db.execute('UPDATE settings SET value=? WHERE name=?', (encoded, 'password_hash'))
+            db.execute('UPDATE settings SET value=? WHERE name=?', ('0', 'must_change_password'))
+            db.execute('UPDATE settings SET value=? WHERE name=?', (str(int(settings['auth_version']) + 1), 'auth_version'))
+            db.execute('DELETE FROM sessions')
+            db.execute('INSERT INTO audit(ts,action,detail) VALUES(?,?,?)',
+                       (time.time(), 'admin.password_changed' if current_password is not None else 'admin.password_reset', '{}'))
+        # No new plaintext copy is ever written. Failure here must not undo the change.
+        try:
+            (self.directory / 'admin-credentials.json').unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
 
     def issue_key(self, client_id, name, models, rpm, concurrency, days):
         raw = 'gh_' + secrets.token_urlsafe(36)

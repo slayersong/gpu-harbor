@@ -1,0 +1,17 @@
+{
+  "server_bind": "127.0.0.1:18080",
+  "ui_gpu_count": 1,
+  "tests_passed": 8,
+  "ui_mig_count": 2,
+  "final_nim_replicas": {
+    "nim-phi4-mini": 0,
+    "nim-qwen3-4b": 0
+  },
+  "cross_model": 403,
+  "version": "0.1.0",
+  "source_sha256": "dbf4736235179442c2274d96f0fd52ea79f2c3092757fefb13883ef62dbed3c8",
+  "gateway_sse": 200,
+  "local_url": "http://127.0.0.1:18741",
+  "key_admin_access": 401,
+  "gateway_nonstream": 200
+}

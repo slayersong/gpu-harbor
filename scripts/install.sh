@@ -44,5 +44,6 @@ EOF
 sudo install -m 644 "$app_dir/gpu-harbor.service" /etc/systemd/system/gpu-harbor.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now gpu-harbor.service
-echo "Credentials: $app_dir/data/admin-credentials.json (not printed)"
+echo 'Initial login for a NEW database: admin / admin; password change is required.'
+echo 'Existing installations keep their password. See doc/admin-passwords.md for SSH recovery.'
 echo 'Service: gpu-harbor.service; bound to 127.0.0.1:18080 only.'

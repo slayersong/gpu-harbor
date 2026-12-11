@@ -28,6 +28,12 @@ class Login(BaseModel):
     password: str = Field(max_length=256)
 
 
+class PasswordChange(BaseModel):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(min_length=12, max_length=128)
+    confirm_password: str = Field(min_length=12, max_length=128)
+
+
 class ClientInput(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     note: str = Field(default='', max_length=300)
@@ -110,13 +116,17 @@ def create_app(directory=None, cluster=None, transport=None, poll=True):
         if not sessions:
             raise HTTPException(401, '请先登录管理后台')
         session = sessions[0]
+        if session['auth_version'] != int(store.setting('auth_version')):
+            raise HTTPException(401, '会话已失效，请重新登录')
         if request.method != 'GET' and not hmac.compare_digest(request.headers.get('x-csrf-token', ''), session['csrf']):
             raise HTTPException(403, '会话验证失败，请刷新页面')
+        if store.setting('must_change_password') == '1' and request.url.path not in ['/api/session', '/api/password', '/api/logout']:
+            raise HTTPException(403, '首次登录或升级后必须先修改管理员密码')
         return session
 
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.1.0'}
+        return {'status': 'ok', 'version': '0.2.0'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):
@@ -128,21 +138,40 @@ def create_app(directory=None, cluster=None, transport=None, poll=True):
         if len(attempts) >= 8:
             raise HTTPException(429, '尝试次数过多，请 5 分钟后再试')
         attempts.append(now)
-        valid = body.username == store.setting('admin_name') and verify_password(body.password, store.setting('password_hash'))
-        if not valid:
+        session = store.login_session(body.username, body.password)
+        if not session:
             raise HTTPException(401, '账号或密码不正确')
         attempts.clear()
-        raw, csrf = secrets.token_urlsafe(36), secrets.token_urlsafe(24)
-        store.execute('DELETE FROM sessions WHERE expires<?', (now,))
-        store.execute('INSERT INTO sessions VALUES(?,?,?)', (digest(raw), now + 8 * 3600, csrf))
-        response = JSONResponse({'username': body.username, 'csrf': csrf})
+        raw, csrf = session
+        response = JSONResponse({'username': body.username, 'csrf': csrf, 'must_change_password': store.setting('must_change_password') == '1'})
         response.set_cookie('harbor_session', raw, httponly=True, samesite='strict', secure=os.getenv('CONSOLE_SECURE_COOKIE') == '1', max_age=8 * 3600)
         store.audit('admin.login', {})
         return response
 
     @app.get('/api/session')
     def session(s=Depends(admin)):
-        return {'username': store.setting('admin_name'), 'csrf': s['csrf']}
+        return {'username': store.setting('admin_name'), 'csrf': s['csrf'], 'must_change_password': store.setting('must_change_password') == '1'}
+
+    @app.post('/api/password')
+    def change_password(body: PasswordChange, request: Request, s=Depends(admin)):
+        now = time.time()
+        attempts = login_attempts['password:' + request.client.host]
+        while attempts and attempts[0] < now - 300:
+            attempts.popleft()
+        if len(attempts) >= 8:
+            raise HTTPException(429, '尝试次数过多，请 5 分钟后再试')
+        attempts.append(now)
+        if body.new_password != body.confirm_password:
+            raise HTTPException(400, '两次输入的新密码不一致')
+        try:
+            removed = store.change_password(body.new_password, body.current_password, s['token'])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
+        attempts.clear()
+        plans.clear()
+        response = JSONResponse({'ok': True, 'bootstrap_file_removed': removed})
+        response.delete_cookie('harbor_session')
+        return response
 
     @app.post('/api/logout')
     def logout(s=Depends(admin)):
