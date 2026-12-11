@@ -192,3 +192,13 @@ def test_gpu_without_mig_support_remains_whole_card_resource(monkeypatch):
     monkeypatch.setattr(worker,'command',lambda *args,**kwargs:'')
     snap=worker.snapshot()
     assert snap['resources']==[{'id':GPU,'gpu_uuid':GPU,'kind':'gpu','memory_mib':24000,'services':[]}]
+
+
+def test_batch_rejects_injected_hardware_actions_before_any_command(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(worker,'mig_call',lambda request:calls.append(request))
+    with pytest.raises(ValueError,match='未允许'):
+        worker.batch_plan({'operations':[{'gpu_uuid':GPU,'mode':'full','action':'apply'}]})
+    with pytest.raises(ValueError,match='格式无效'):
+        worker.batch_plan({'operations':[{'gpu_uuid':GPU,'mode':'partition','profiles':'5,5'}]})
+    assert not calls

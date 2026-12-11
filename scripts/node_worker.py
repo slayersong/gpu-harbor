@@ -243,6 +243,12 @@ def batch_plan(request):
     operations = request.get('operations', [])
     if not isinstance(operations, list) or not 1 <= len(operations) <= 16:
         error('每个节点需选择1～16张卡')
+    for operation in operations:
+        if not isinstance(operation, dict) or set(operation) - {'gpu_uuid', 'mode', 'profiles'}:
+            error('GPU操作包含未允许的字段')
+        profiles = operation.get('profiles', [])
+        if not isinstance(profiles, list) or len(profiles) > 16 or any(type(x) is not int for x in profiles):
+            error('MIG规格列表格式无效')
     ids = [x.get('gpu_uuid') for x in operations]
     if len(set(ids)) != len(ids):
         error('不能重复选择同一张卡')
