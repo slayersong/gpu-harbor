@@ -2,7 +2,9 @@
 
 [功能文档](doc/README.md) · [密码与恢复](doc/admin-passwords.md) · [维护 skill](skills/hami-gpu-lab/SKILL.md)
 
-**新机器安装入口：[Ubuntu 上安装 Kubernetes、HAMi 与 GPU Harbor](docs/new-host-ubuntu.md)**。适用于已安装 MIG/NIM 的机器；包含版本固定、基础安装命令、SSH 跨网段访问、模型接入限制与验收。已有 Docker NIM 不会自动被接管。
+**多节点 / 已有 Docker NIM 接入入口：[资源池部署指南](doc/multi-node-model-pool.md)**。Docker模式不要求先安装K8s。
+
+**可选的 K8s 安装入口：[Ubuntu 上安装 Kubernetes、HAMi 与 GPU Harbor](docs/new-host-ubuntu.md)**。适用于已安装 MIG/NIM 的机器；包含版本固定、基础安装命令、SSH 跨网段访问、模型接入限制与验收。已有 Docker NIM 不会自动被接管。
 
 第一版自托管管理后台。前端为原生 HTML / CSS / JavaScript，后端为 FastAPI + httpx，持久化使用 SQLite WAL。没有前端构建步骤、远程字体、追踪脚本或云端数据库。
 
@@ -35,11 +37,11 @@
 - 本机访问 `http://127.0.0.1:18741`，API Base URL 为 `http://127.0.0.1:18741/v1`。
 - 管理员凭证与两个客户端密钥单独交付，不包含在本源码包或 skill 中。
 
-后台通过 kubectl 使用 context `hami`，模型 namespace `nim-models`。固定服务 `nim-qwen3-4b`、`nim-phi4-mini`；从 Service 动态读取 NodePort，从节点读取 IP。模型上游密钥从服务端 `NIM_CREDENTIALS` 文件读取，原密钥始终不暴露给客户端。
+旧 K8s 适配器通过 kubectl 使用 context `hami`，模型 namespace `nim-models`。固定服务 `nim-qwen3-4b`、`nim-phi4-mini`；从 Service 动态读取 NodePort，从节点读取 IP。模型上游密钥从服务端 `NIM_CREDENTIALS` 文件读取，原密钥始终不暴露给客户端。
 
 ## 启动与部署
 
-前置：Ubuntu、Python 3.11+、python3-venv、可用的 `nvidia-smi` 和 `/usr/local/bin/kubectl`，部署用户已能访问目标集群。先建立现有 HAMi / NIM 环境；此项目不会安装驱动或自动创建 MIG。
+前置：Ubuntu、Python 3.11+、python3-venv、可用的 `nvidia-smi`。Docker资源池按多节点指南安装worker并登记现有NIM，不要求K8s；只有使用旧K8s适配器时才需要 `/usr/local/bin/kubectl`、目标集群和HAMi。此项目不会自动安装驱动或创建MIG。
 
 新部署可以解包后以普通部署用户执行：
 
