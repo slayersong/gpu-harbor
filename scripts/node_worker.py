@@ -386,6 +386,8 @@ def batch_plan(request):
         layout = library.arrange(op.get('profiles', []), card['profiles']) if op['mode'] == 'partition' else []
         if op['mode'] != 'partition' and op.get('profiles'):
             error('释放/整卡操作不能附带分区规格')
+        if library.is_current_layout(card, op['mode'], op.get('profiles', [])):
+            error('当前已是目标模式和布局，无需变更；未停止任何模型')
         related = {card['uuid'], *[m['uuid'] for m in card.get('migs', [])]}
         for service in snap['services']:
             if service.get('running') is None:
@@ -404,8 +406,28 @@ def batch_plan(request):
         c = json.loads(command('/usr/bin/docker', 'inspect', cid))[0]
         refs = gpu_refs(c)
         if c['Name'].lstrip('/') not in registered and (selected.intersection(refs) or 'all' in refs or any(x.isdigit() for x in refs)):
-            error('目标卡存在未接入的GPU容器，不能自动暂停；请先登记或人工处理')
-    fingerprint = hashlib.sha256(json.dumps({'operations': layouts, 'affected': affected, 'cfg': cfg}, sort_keys=True).encode()).hexdigest()
+            if c['Name'].lstrip('/') not in cfg.get('visibility_only_containers', []):
+                error('目标卡存在未接入的GPU容器，不能自动暂停；请先登记或人工处理')
+            pids = set(re.findall(r'\b\d+\b', command('/usr/bin/docker', 'top', cid, '-eo', 'pid')))
+            if any(str(p.get('pid')) in pids for g in snap['gpus'] if g['uuid'] in ids for p in g.get('processes', [])):
+                error('仅可见性容器正在使用目标GPU，不能自动暂停')
+    # Separate expected model handles from unrelated monitoring/driver daemons.
+    # Reject unrelated holders BEFORE stopping models, not halfway through apply.
+    stoppable_pids = set()
+    for service in affected.values():
+        stoppable_pids.update(re.findall(r'\b\d+\b', command('/usr/bin/docker', 'top', service['container'], '-eo', 'pid')))
+    holder_state = {}
+    for card in snap['gpus']:
+        if card['uuid'] not in ids:
+            continue
+        handles = card.get('device_holders', [])
+        if handles is None:
+            error('无法确认GPU设备句柄，不能先停止模型')
+        foreign = [h for h in handles if str(h['pid']) not in stoppable_pids]
+        if foreign:
+            error('维护前需先释放非模型GPU设备句柄：' + '、'.join(h['name'] + ' (PID ' + str(h['pid']) + ')' for h in foreign) + '；未停止任何模型')
+        holder_state[card['uuid']] = handles
+    fingerprint = hashlib.sha256(json.dumps({'operations': layouts, 'affected': affected, 'holders': holder_state, 'cfg': cfg}, sort_keys=True).encode()).hexdigest()
     return {'operations': operations, 'layouts': layouts, 'affected_services': list(affected.values()), 'fingerprint': fingerprint}
 
 

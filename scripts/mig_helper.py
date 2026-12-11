@@ -113,6 +113,19 @@ def arrange(ids, profiles):
     return result
 
 
+def is_current_layout(card, mode, ids):
+    if card.get('mode') != card.get('pending_mode'):
+        return False
+    if mode == 'full':
+        return card.get('mode') == 'Disabled'
+    if mode == 'clear':
+        return card.get('mode') == 'Enabled' and not card.get('migs')
+    by_id = {p['id']: p['name'] for p in card.get('profiles', [])}
+    return (mode == 'partition' and bool(ids) and card.get('mode') == 'Enabled'
+            and all(i in by_id for i in ids)
+            and sorted(by_id[i] for i in ids) == sorted(m.get('profile', '') for m in card.get('migs', [])))
+
+
 def holders(card):
     minor = card['minor']
     if not re.fullmatch(r'\d+', minor or ''):
@@ -141,8 +154,23 @@ def describe(card, config):
         reasons.append('GPU 正被计算或显示进程使用')
     if card['mode'] != card['pending_mode']:
         reasons.append('MIG 模式存在待生效变更；请先处理驱动或重启要求')
+    device_holders = None
+    if card['supported']:
+        try:
+            device_holders = []
+            for pid in holders(card):
+                proc = Path('/proc') / pid
+                try:
+                    name = (proc / 'comm').read_text().strip()[:80]
+                    group = (proc / 'cgroup').read_text()
+                    unit = re.search(r'/([^/\n]+\.service)(?:/|$)', group)
+                    device_holders.append({'pid': pid, 'name': unit[1] if unit else name})
+                except FileNotFoundError:
+                    continue  # process exited during the read-only sample
+        except (Refused, OSError):
+            device_holders = None
     return {**card, 'policy': {'allow_changes': bool(p.get('allow_changes')), 'maintenance': bool(p.get('maintenance'))},
-            'blocked_reasons': reasons}
+            'device_holders': device_holders, 'blocked_reasons': reasons}
 
 
 def fingerprint(card, config):
@@ -160,6 +188,8 @@ def prepare(request):
     card = next((x for x in inventory() if x['uuid'] == uuid), None)
     if card is None:
         raise Refused('目标 GPU 已不存在')
+    if is_current_layout(card, mode, request.get('profiles', [])):
+        raise Refused('当前已是目标模式和布局，无需变更')
     reasons = describe(card, config)['blocked_reasons']
     if reasons:
         raise Refused('；'.join(reasons))

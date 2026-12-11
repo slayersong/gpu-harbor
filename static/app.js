@@ -27,7 +27,7 @@ function resources(){
   const units=n.resources.filter(r=>r.gpu_uuid===g.uuid),active=units.filter(r=>r.services.length),free=units.filter(availableResource),blocked=units.filter(r=>r.blockers?.length),inactive=[...new Set(units.flatMap(r=>r.inactive_bindings||[]))];
   return panel(n.name+' / GPU '+g.index,n.id,
    `<div class="gpu-operations"><label class="checkbox"><input type="checkbox" data-gpu-target="${esc(key)}" ${selectedGpus.has(key)?'checked':''} ${!n.online||!g.supported?'disabled':''}>选择此卡</label>${tag(n.online?'在线':'离线',n.online?'':'danger')}</div>`+
-   gpuCard(g)+`<div class="node-summary"><strong>资源配额：${active.length} 运行中已分配 / ${free.length} 可分配 / ${blocked.length} 外部或未知占用</strong><p>暂停模型保留绑定：${inactive.length} 个（不占配额）</p><p class="inline-note">配额按整卡或MIG实例计算，不等于实际使用了多少显存。</p></div>`+
+   gpuCard(g)+`<div class="node-summary"><p><strong>当前布局：</strong>${esc(migCurrentLabel(g))}</p><p>MIG维护权限：${g.policy?.allow_changes&&g.policy?.maintenance?'已开放，操作前需确认':'未开放'}</p>${g.device_holders?.length?'<p class="inline-note">设备句柄占用：'+g.device_holders.map(h=>esc(h.name)+' (PID '+esc(h.pid)+')').join('、')+'。预览会区分可暂停模型与其他进程。</p>':''}<strong>资源配额：${active.length} 运行中已分配 / ${free.length} 可分配 / ${blocked.length} 外部或未知占用</strong><p>暂停模型保留绑定：${inactive.length} 个（不占配额）</p><p class="inline-note">配额按整卡或MIG实例计算，不等于实际使用了多少显存。</p></div>`+
    '<div class="allocation-list">'+units.map(r=>`<div class="allocation-row"><div class="gpu-operations"><strong>${r.kind==='mig'?esc(r.profile):'整卡配额'} · ${num(r.memory_mib/1024,2)} GiB</strong>${allocationBadge(r.allocation_state||(!r.services.length?'free':'allocated'))}</div><div class="node-summary"><div class="serial">${esc(r.id)}</div><p>当前分配：${esc(serviceNames(n,r.services)||'无')}</p>${r.inactive_bindings?.length?'<p>暂停绑定：'+esc(serviceNames(n,r.inactive_bindings))+'（配额已释放）</p>':''}${r.visible_containers?.length?'<p class="inline-note">仅设备可见、未发现该卡GPU进程：'+esc(r.visible_containers.join('、'))+'</p>':''}${r.blockers?.length?'<p class="danger-text">'+esc(r.blockers.join('；'))+'</p>':''}</div></div>`).join('')+'</div>');
  }).join('')+'</div>':empty('没有可展示的 GPU','请先在“服务器节点”接入节点。'));
 }
@@ -39,7 +39,7 @@ function models(){
  '<button class="text-button" data-action="fleet-guide">接入已有 Docker NIM 的方法</button>';
 }
 function fleetGuide(){
- openModal('接入服务器与现有 Docker NIM',`<p>每个节点安装普通用户worker，登记允许管理的容器、模型别名和可创建副本的模板。后台通过专用SSH身份连接远端；私钥和上游Key不会发送到浏览器。</p><p>无需把现有Docker NIM迁入K8s。MIG硬件操作仍由节点本机受保护的组件执行；模板创建、容器启停分别由节点策略授权。</p><p><a href="https://github.com/slayersong/gpu-harbor/blob/main/doc/multi-node-model-pool.md" target="_blank" rel="noopener">打开完整节点接入、模板与权限说明 ↗</a></p>`);
+ openModal('接入服务器与现有 Docker NIM',`<p>每个节点安装普通用户worker，登记允许管理的容器、模型别名和可创建副本的模板。后台通过专用SSH身份连接远端；私钥和上游Key不会发送到浏览器。</p><p>无需把现有Docker NIM迁入K8s。MIG硬件操作仍由节点本机受保护的组件执行；模板创建、容器启停分别由节点策略授权。</p><p><a href="/guide/multi-node-model-pool" target="_blank" rel="noopener">打开完整节点接入、模板与权限说明 ↗</a></p>`);
 }
 // Driver-reported profile capacity and placements, never a VRAM division estimate.
 function migCountsFit(profiles,counts){
@@ -50,24 +50,56 @@ function migCountsFit(profiles,counts){
  function place(i,used){if(i===selected.length)return true;const p=selected[i];if(!Array.isArray(p.starts)||!Number.isInteger(p.size)||p.size<1)return false;return p.starts.some(start=>{const slots=Array.from({length:p.size},(_,j)=>start+j);return slots.every(x=>!used.has(x))&&place(i+1,new Set([...used,...slots]))})}
  return place(0,new Set());
 }
+function sameMigLayout(card,mode,ids=[]){
+ if(card.mode!==card.pending_mode)return false;
+ if(mode==='full')return card.mode==='Disabled';
+ if(mode==='clear')return card.mode==='Enabled'&&!(card.migs||[]).length;
+ const byId=new Map((card.profiles||[]).map(p=>[p.id,p.name]));
+ return mode==='partition'&&ids.length>0&&card.mode==='Enabled'&&ids.every(id=>byId.has(id))&&JSON.stringify(ids.map(id=>byId.get(id)).sort())===JSON.stringify((card.migs||[]).map(m=>m.profile).sort());
+}
+function migCurrentLabel(card){
+ if(card.mode!==card.pending_mode)return '模式变更待生效（'+card.mode+' → '+card.pending_mode+'）';
+ if(card.mode==='Disabled')return '整卡模式（MIG 已关闭）';
+ if(card.mode!=='Enabled')return 'MIG状态不可用';
+ if(!(card.migs||[]).length)return 'MIG 已开启，暂无实例';
+ const counts={};for(const m of card.migs)counts[m.profile]=(counts[m.profile]||0)+1;
+ return 'MIG 已开启：'+Object.entries(counts).map(([name,n])=>n+' × '+name).join(' + ');
+}
+function migLayoutChoices(card){
+ const profiles=card.profiles||[],result=[];
+ function enumerate(i,counts,ids){
+  if(i===profiles.length){if(ids.length&&!sameMigLayout(card,'partition',ids))result.push({ids:[...ids],label:ids.length+' 个 MIG · '+profiles.filter(p=>counts[p.id]).map(p=>counts[p.id]+' × '+p.name+'（每份 '+num(p.memory_gib,2)+' GiB）').join(' + ')});return}
+  const p=profiles[i];for(let n=0;n<=p.max_instances&&ids.length+n<=16;n++){const next={...counts,[p.id]:n};if(migCountsFit(profiles,next))enumerate(i+1,next,[...ids,...Array(n).fill(p.id)])}
+ }
+ enumerate(0,{},[]);return result.sort((a,b)=>a.ids.length-b.ids.length||a.label.localeCompare(b.label));
+}
+function migTargetModes(card){
+ if(!['Enabled','Disabled'].includes(card.mode)||card.mode!==card.pending_mode)return [];
+ return [...(migLayoutChoices(card).length?['partition']:[]),...(!sameMigLayout(card,'full')?['full']:[]),...(card.mode==='Enabled'&&!sameMigLayout(card,'clear')?['clear']:[])];
+}
+function migModeOptions(card){
+ const names={partition:'切割 / 调整 MIG 布局',full:'合并为整卡（关闭 MIG）',clear:'释放全部实例（保留 MIG 模式）'},modes=migTargetModes(card);
+ return modes.length?modes.map(mode=>`<option value="${mode}">${names[mode]}</option>`).join(''):'<option value="">当前没有可执行的变更</option>';
+}
 function migQuantityFields(card,prefix){
- const profiles=card.profiles||[];
- return `<div class="mig-quantities" data-mig-quantities><p class="inline-note">选择创建数量（份），不是输入显存。规格、每份容量及数量上限来自此卡驱动；不兼容的组合会禁选。</p>${profiles.map(p=>`<label>${esc(p.name)} · 每份 ${num(p.memory_gib,2)} GiB · 创建数量（最多 ${p.max_instances} 份）<select name="${prefix}${p.id}" aria-label="${esc(p.name)} 创建数量（份）">${Array.from({length:p.max_instances+1},(_,n)=>`<option value="${n}">${n===0?'不创建（0 份）':n+' 份'}</option>`).join('')}</select></label>`).join('')||'<p class="notice warning">驱动未提供可用的标准计算 MIG 规格，暂不能选择切割方案。</p>'}<p class="mig-selection-summary" aria-live="polite"></p></div>`;
+ return `<div class="mig-quantities" data-mig-quantities><p class="inline-note">方案根据此卡驱动报告的规格、数量上限和可用布局生成；当前布局不列入目标方案。</p><label>目标分区方案<select name="${prefix}layout"><option value="">请选择目标份数与规格</option>${migLayoutChoices(card).map(c=>`<option value="${c.ids.join(',')}">${esc(c.label)}</option>`).join('')}</select></label><p class="mig-selection-summary" aria-live="polite"></p></div>`;
+}
+function selectedMigProfiles(card,prefix,scope){
+ const raw=$(`[name="${prefix}layout"]`,scope).value;
+ const choice=migLayoutChoices(card).find(c=>c.ids.join(',')===raw);
+ if(!choice)throw Error('请选择不同于当前布局的目标方案');return choice.ids;
 }
 function updateMigSubmit(form){
- const groups=[...form.querySelectorAll('[data-mig-quantities]')].filter(g=>!g.hidden);
+ const groups=[...form.querySelectorAll('[data-mig-quantities]')];
  $('button[type=submit]',form).disabled=groups.some(g=>g.dataset.ready!=='true');
 }
 function wireMigQuantity(form,card,prefix,scope=form,mode=null){
- const group=$('[data-mig-quantities]',scope),profiles=card.profiles||[];
- const read=()=>Object.fromEntries(profiles.map(p=>[p.id,Number($(`[name="${prefix}${p.id}"]`,group).value)]));
+ const group=$('[data-mig-quantities]',scope),field=$(`[name="${prefix}layout"]`,group);
  function update(){
-  const counts=read(),total=Object.values(counts).reduce((a,b)=>a+b,0),valid=migCountsFit(profiles,counts);
-  group.hidden=!!mode&&mode.value!=='partition';
-  for(const p of profiles){const field=$(`[name="${prefix}${p.id}"]`,group);field.disabled=group.hidden;for(const option of field.options)option.disabled=!migCountsFit(profiles,{...counts,[p.id]:Number(option.value)})}
-  group.dataset.ready=String(total>0&&valid);
-  $('.mig-selection-summary',group).textContent=!total?'尚未选择分区数量':valid?'将创建 '+total+' 个 MIG 实例：'+profiles.filter(p=>counts[p.id]).map(p=>counts[p.id]+' × '+p.name+'（每份 '+num(p.memory_gib,2)+' GiB）').join(' + '):'此组合无法放入该卡，请调整数量';
-  updateMigSubmit(form);
+  const target=mode?mode.value:'partition';group.hidden=target!=='partition';field.disabled=group.hidden;
+  const choice=migLayoutChoices(card).find(c=>c.ids.join(',')===field.value);
+  group.dataset.ready=String(target==='partition'?!!choice:migTargetModes(card).includes(target));
+  $('.mig-selection-summary',group).textContent=choice?'将创建 '+choice.label:'请选择与当前不同的目标方案';updateMigSubmit(form);
  }
  group.addEventListener('change',update);if(mode)mode.addEventListener('change',update);update();
 }
@@ -75,8 +107,8 @@ function fleetMigDialog(){
  const selected=fleetCards().filter(x=>selectedGpus.has(x.key));
  if(!selected.length){toast('请先选择GPU');return}
  if(selected.some(x=>!x.node.online)){toast('所选节点离线，不能变更');return}
- openModal('批量切割 / 重建 / 恢复整卡',`<form id="fleet-mig-form"><div class="notice warning">每张卡可选择不同方案。预览将检查节点维护授权，并列出要暂停的NIM和模型服务；执行后不会自动恢复旧MIG UUID绑定。</div>${selected.map((x,i)=>`<fieldset><legend>${esc(x.node.name)} / GPU ${x.gpu.index}</legend><p class="serial">${esc(x.gpu.uuid)}</p><label>操作<select name="mode-${i}"><option value="partition">切割 / 重建MIG</option><option value="full">合并为整卡（关闭MIG）</option><option value="clear">释放全部实例（保留MIG模式）</option></select></label>${migQuantityFields(x.gpu,'p-'+i+'-')}</fieldset>`).join('')}<p class="form-error"></p><button class="primary" type="submit">检查依赖并预览暂停确认</button></form>`);
- const form=$('#fleet-mig-form');selected.forEach((x,i)=>wireMigQuantity(form,x.gpu,'p-'+i+'-',form.querySelectorAll('fieldset')[i],$(`[name="mode-${i}"]`,form)));form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const f=new FormData(form);const operations=selected.map((x,i)=>{const mode=f.get('mode-'+i),profiles=[];if(mode==='partition')for(const p of x.gpu.profiles){const count=Number(f.get('p-'+i+'-'+p.id));if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('MIG份数无效');for(let j=0;j<count;j++)profiles.push(p.id)}if(mode==='partition'&&!profiles.length)throw Error('切割时至少选择一个分区');return {node_id:x.node.id,gpu_uuid:x.gpu.uuid,mode,profiles}});await previewFleet({kind:'mig_batch',operations})})};
+ openModal('批量切割 / 重建 / 恢复整卡',`<form id="fleet-mig-form"><div class="notice warning">每张卡可选择不同方案。预览将检查节点维护授权，并列出要暂停的NIM和模型服务；执行后不会自动恢复旧MIG UUID绑定。</div>${selected.map((x,i)=>`<fieldset><legend>${esc(x.node.name)} / GPU ${x.gpu.index}</legend><p class="serial">${esc(x.gpu.uuid)}</p><p><strong>当前状态：</strong>${esc(migCurrentLabel(x.gpu))}</p><label>目标操作<select name="mode-${i}">${migModeOptions(x.gpu)}</select></label>${migQuantityFields(x.gpu,'p-'+i+'-')}</fieldset>`).join('')}<p class="form-error"></p><button class="primary" type="submit">检查依赖并预览暂停确认</button></form>`);
+ const form=$('#fleet-mig-form');selected.forEach((x,i)=>wireMigQuantity(form,x.gpu,'p-'+i+'-',form.querySelectorAll('fieldset')[i],$(`[name="mode-${i}"]`,form)));form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const f=new FormData(form);const operations=selected.map((x,i)=>{const mode=f.get('mode-'+i),profiles=mode==='partition'?selectedMigProfiles(x.gpu,'p-'+i+'-',form):[];if(!migTargetModes(x.gpu).includes(mode))throw Error('当前状态无需此操作');return {node_id:x.node.id,gpu_uuid:x.gpu.uuid,mode,profiles}});await previewFleet({kind:'mig_batch',operations})})};
 }
 function replicaDialog(alias=''){
  const templates=fleetState.nodes.filter(n=>n.online).flatMap(n=>n.templates.filter(t=>t.allow_create&&t.alias).map(t=>({node:n,template:t})));
@@ -92,7 +124,7 @@ async function previewFleet(request){
  const lifecycle=request.kind==='lifecycle', stopping=lifecycle&&request.action==='stop';
  const title=lifecycle?(stopping?'确认暂停服务？':'确认启动服务？'):request.kind==='mig_batch'?'确认 GPU 变更？':'确认部署模型副本？';
  const label=lifecycle?(stopping?'确认暂停':'确认启动'):request.kind==='mig_batch'?(plan.affected_services.length?'确认暂停并变更':'确认变更'):'确认部署';
- const message=lifecycle?(stopping?'暂停后，正在处理的请求可能中断。之后可在模型页面重新启动。':'启动后需要等待模型加载完成，才可提供推理服务。'):request.kind==='mig_batch'?'将先暂停下面列出的服务，再变更所选 GPU。原 MIG UUID 会改变，服务不会自动重启；失败时可能只完成部分操作。':'将在选定资源上创建模型副本，启动后需等待实际就绪。';
+ const message=lifecycle?(stopping?'暂停后，正在处理的请求可能中断。之后可在模型页面重新启动。':'启动后需要等待模型加载完成，才可提供推理服务。'):request.kind==='mig_batch'?(plan.affected_services.length?'将先暂停下面列出的服务，再变更所选 GPU。':'当前未发现需要暂停的已接入模型服务。确认后变更所选 GPU。')+' 原 MIG UUID 会改变，服务不会自动重启；失败时可能只完成部分操作。':'将在选定资源上创建模型副本，启动后需等待实际就绪。';
  const targets=lifecycle?`<p><strong>${esc(nodeById(request.node_id)?.name||request.node_id)}</strong></p><p>${esc(plan.tasks[0]?.container||request.service_id)}</p>`:'<ul class="confirmation-targets">'+plan.targets.map(t=>'<li class="serial">'+esc(t)+'</li>').join('')+'</ul>';
  const affected=!lifecycle&&plan.affected_services.length?'<h3>同时暂停的服务</h3><ul>'+plan.affected_services.map(service=>`<li>${esc(service.node_id)} / ${esc(service.name)}${service.gpu_refs?.length?'<small class="serial">'+service.gpu_refs.map(esc).join(' · ')+'</small>':''}</li>`).join('')+'</ul>':'';
  openModal(title,`<div id="fleet-confirm-form">${targets}<p>${esc(message)}</p>${affected}<p class="form-error" role="alert"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button type="button" id="fleet-confirm-execute" class="${stopping||request.kind==='mig_batch'?'danger-button':'primary'}">${label}</button></div></div>`);
@@ -167,7 +199,7 @@ function allModels(){return [...(fleetState.models||[]),...(data?.cluster.models
 function modelById(id){return allModels().find(m=>m.id===id)}
 function gpuCard(g){
  const used=g.memory_used_mib, total=g.memory_total_mib, pct=used!=null&&total?Math.min(100,used/total*100):0;
- return `<div class="gpu-card"><div class="gpu-illustration"><div class="gpu-board"><span class="fan">✣</span><span class="fan">✣</span></div></div><div class="gpu-info"><div class="gpu-header"><h3>${esc(g.name.replace('NVIDIA ','').replace(' Server Edition',''))}</h3>${tag((g.mode==='Enabled'||data.cluster.migs.some(m=>m.parent===g.uuid))?'MIG ENABLED':'FULL GPU')}</div><div class="serial">${esc(g.uuid)}</div><div class="memory-track"><i style="width:${pct}%"></i></div><div class="memory-caption"><span>显存实际占用</span><span>${used==null?'—':num(used/1024,2)} / ${num(total/1024,1)} GiB</span></div></div></div><div class="gpu-measures"><div><label>GPU 利用率</label>${g.utilization==null?'N/A':num(g.utilization)+'%'}${g.utilization==null?'<span class="muted" style="font-size:9px"> · 驱动未提供指标</span>':''}</div><div><label>温度</label>${num(g.temperature)}<span class="muted"> °C</span></div><div><label>功耗</label>${num(g.power_w,1)}<span class="muted"> W</span></div></div>`;
+ return `<div class="gpu-card"><div class="gpu-illustration"><div class="gpu-board"><span class="fan">✣</span><span class="fan">✣</span></div></div><div class="gpu-info"><div class="gpu-header"><h3>${esc(g.name.replace('NVIDIA ','').replace(' Server Edition',''))}</h3>${tag((g.mode?g.mode==='Enabled':data.cluster.migs.some(m=>m.parent===g.uuid))?'MIG ENABLED':'FULL GPU')}</div><div class="serial">${esc(g.uuid)}</div><div class="memory-track"><i style="width:${pct}%"></i></div><div class="memory-caption"><span>显存实际占用</span><span>${used==null?'—':num(used/1024,2)} / ${num(total/1024,1)} GiB</span></div></div></div><div class="gpu-measures"><div><label>GPU 利用率</label>${g.utilization==null?'N/A':num(g.utilization)+'%'}${g.utilization==null?'<span class="muted" style="font-size:9px"> · 驱动未提供指标</span>':''}</div><div><label>温度</label>${num(g.temperature)}<span class="muted"> °C</span></div><div><label>功耗</label>${num(g.power_w,1)}<span class="muted"> W</span></div></div>`;
 }
 function chart(){
  const h=data.history;
@@ -324,8 +356,8 @@ function gpuRoleDialog(uuid){
 }
 function migLayoutDialog(uuid){
  const card=migState.gpus.find(g=>g.uuid===uuid);if(!card)return;
- openModal('切割 / 重建 MIG',`<form id="mig-layout-form"><p class="serial">${esc(uuid)}</p><div class="notice warning">该卡原有分区将全部销毁后重建。请先停止相关任务及 GPU 管理器。不能跨卡合并显存。</div>${migQuantityFields(card,'profile-')}<p class="form-error"></p><button class="primary" type="submit">检查并预览方案</button></form>`);
- const form=$('#mig-layout-form');wireMigQuantity(form,card,'profile-');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const profiles=[];for(const p of card.profiles||[]){const count=Number($('[name="profile-'+p.id+'"]',form).value);if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('分区数量无效');for(let i=0;i<count;i++)profiles.push(p.id)}if(!profiles.length)throw Error('请至少选择一个 MIG 分区');await previewMig(uuid,'partition',profiles)})};
+ openModal('切割 / 重建 MIG',`<form id="mig-layout-form"><p class="serial">${esc(uuid)}</p><div class="notice warning">该卡原有分区将全部销毁后重建。请先停止相关任务及 GPU 管理器。不能跨卡合并显存。</div><p><strong>当前状态：</strong>${esc(migCurrentLabel(card))}</p>${migQuantityFields(card,'profile-')}<p class="form-error"></p><button class="primary" type="submit">检查并预览方案</button></form>`);
+ const form=$('#mig-layout-form');wireMigQuantity(form,card,'profile-');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const profiles=selectedMigProfiles(card,'profile-',form);await previewMig(uuid,'partition',profiles)})};
 }
 async function previewMig(uuid,mode,profiles){
  const plan=await post('/api/mig/plans',{gpu_uuid:uuid,mode,profiles});

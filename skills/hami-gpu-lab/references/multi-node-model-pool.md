@@ -1,3 +1,15 @@
+## 当前MIG授权与布局选择（v0.4.3优先）
+
+用户2026-12-11明确要求开放horde指定GPU-3c47a601-88cf-94e5-5e29-1ae442f95da9的切割/合并权限；仅该UUID的root策略allow_changes/maintenance设true。此为持续权限，直到管理员撤回，不自动执行切割/合并/启停模型；其他卡仍保护。不能照搬到其他机器。检查实时root策略，不再按历史gpus={}推断。
+
+目标布局下拉按驱动枚举合法份数/规格组合，排除当前布局；已整卡时去掉恢复整卡和清空，MIG已空时去掉清空，pending禁用。worker/root均在停止模型前拒绝重复目标。预览列出受影响服务，纯消息框确认暂停后才执行，取消无操作。仅可见容器仍不豁免实际GPU进程或root句柄检查。详情doc/mig-maintenance-state.md。
+
+本次现场0显存仍有nvidia-persistenced.service与coroot-node-agent.service句柄。root status提供只读device_holders，worker先核对Docker top中受确认暂停模型的PID，其他持有者在停止模型前拒绝，页面列出名称。本次未停这两项服务，不声称硬件apply已验收。
+
+后台文档链接必须指向本地/guide/登录保护说明，不在产品界面显示或跳转用户仓库地址。源码推送授权仍有效；本地文档不公开任意文件路径。当前只做隔离模拟硬件执行及真实只读预览，不为验收切卡。
+
+---
+
 # 多节点与模型副本维护
 
 v0.4通过Fleet连接节点，普通用户node_worker经本地子进程或SSH标准输入/输出运行，无新公开HTTP端口。节点列表在CONSOLE_DATA/nodes.json（或NODES_CONFIG），远端SSH私钥和known_hosts在后台服务器受限路径，不上传；严格主机密钥验证，不自动接受密钥。

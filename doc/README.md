@@ -1,5 +1,7 @@
 # GPU Harbor 功能文档
 
+- [MIG维护权限、当前布局与暂停确认](mig-maintenance-state.md)
+
 - [MIG按驱动能力选择创建数量](mig-quantity-selector.md)
 
 - [暂停释放GPU、实际显存与资源配额说明](resource-allocation.md)

@@ -12,13 +12,14 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cluster import Cluster, MODELS
 from .mig import MigManager, ensure_shared, gpu_role, validate_uuid
+from .local_docs import document_page
 from .fleet import Fleet
 from .fleet_api import register_fleet
 from .store import Store, digest, verify_password
@@ -147,9 +148,17 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
 
     register_fleet(app, store, admin, fleet)
 
+    @app.get('/guide/{slug}', response_class=HTMLResponse)
+    def local_guide(slug: str, s=Depends(admin)):
+        try:
+            return HTMLResponse(document_page(slug))
+        except FileNotFoundError:
+            raise HTTPException(404, '说明文档不存在')
+
+
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.4.2'}
+        return {'status': 'ok', 'version': '0.4.3'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):

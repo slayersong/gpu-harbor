@@ -13,7 +13,7 @@ description: 通过SSH维护Ubuntu多GPU节点、HAMi/K8s、Docker NIM接入、�
 
 ## 多节点与模型副本（v0.4优先）
 
-MIG数量下拉及驱动上限问题，读下述参考中的“MIG数量下拉（v0.4.2）”；不把当前Free当重建上限。
+MIG权限、当前布局与目标方案先读下述参考的“当前MIG授权与布局选择（v0.4.3优先）”。产品文档使用本地/guide/入口，不展示用户仓库链接。
 
 先读 [references/multi-node-model-pool.md](references/multi-node-model-pool.md)。Docker NIM现可独立接入，同一别名支持多节点多个整卡/MIG副本；NIM卡可在明确暂停确认后重分区。旧记录中的“仅单机”“Gemma未接入”“NIM卡永久禁止切割”不再代表新版接口。
 
@@ -23,7 +23,7 @@ MIG数量下拉及驱动上限问题，读下述参考中的“MIG数量下拉�
 
 ## 多 GPU / MIG 硬件管理
 
-按卡用途、MIG切割/合并先读 [references/multi-gpu-mig.md](references/multi-gpu-mig.md)。仅在授权维护窗口修改目标卡；NIM专用卡保持保护，不为验收暂停当前Gemma。
+按卡用途、MIG切割/合并先读 [references/multi-gpu-mig.md](references/multi-gpu-mig.md)。按root逐卡授权执行变更；本次已授权卡以最新参考及实时策略为准，不为验收启停模型或切割。
 
 ## 按任务读取
 
