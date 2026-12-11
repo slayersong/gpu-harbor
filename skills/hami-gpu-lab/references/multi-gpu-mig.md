@@ -15,3 +15,7 @@
 ## 2026-12-11 实现状态
 
 已完成多GPU页面和预检代码，32项自动测试通过，模拟双卡浏览器验证通过。当前horde只有正在运行Gemma的NIM卡，保持保护，不执行任何硬件apply。root持久化socket/service的安装被自动审批拒绝，要求用户明确授权该特权组件及访问范围。不得绕过；当前仅部署普通用户后台和只读发现，不安装或启用特权服务。硬件切割尚待授权安装及目标空闲GPU验收。首次改密页面已增加新安装admin/admin提示，旧实例仍填写原密码。
+
+## 用户授权后组件安装完成（2026-12-11）
+
+用户明确回复“那就安装一下”，此前审批阻塞已解除。已执行scripts/install-mig-helper.sh，socket active，root:horde 0660；root helper root:root 0755；策略root:root 0600且gpus={}。真实查询及NoNewPrivileges模式连接均通过，支持规格2种。对现有NIM卡的切割预览被策略/维护窗口/进程占用检查拒绝，未发送apply。Gemma继续运行，不重启主机或Docker。当前组件已连接，但NIM卡仍保持禁止切割；不能把安装授权当作允许停止Gemma或重切卡的授权。
