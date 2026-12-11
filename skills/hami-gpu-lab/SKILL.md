@@ -1,11 +1,15 @@
 ---
 name: hami-gpu-lab
-description: 通过 SSH 部署、恢复和排查 Ubuntu 上的 Minikube、HAMi、WebUI、Prometheus/DCGM、Run:ai 和 GPU Harbor 管理后台，支持授权的 MIG、NIM 模型、GPU 手动分配、ComfyUI 独立 Key 与源码交付。用于单机 GPU 实验环境，不直接套用于生产集群。
+description: 通过SSH维护Ubuntu多GPU节点、HAMi/K8s、Docker NIM接入、模型多副本资源池、MIG批量变更、ComfyUI独立Key及GPU Harbor后台。用于受控实验节点，不直接套用于生产多租户集群。
 ---
 
 # HAMi GPU 实验环境
 
 完成用户授权的部署、恢复或排障，验证实际 GPU 工作负载与浏览器数据。保留现有业务、集群和代码，不收集密码、私钥、kubeconfig 或服务账号令牌。
+
+## 多节点与模型副本（v0.4优先）
+
+先读 [references/multi-node-model-pool.md](references/multi-node-model-pool.md)。Docker NIM现可独立接入，同一别名支持多节点多个整卡/MIG副本；NIM卡可在明确暂停确认后重分区。旧记录中的“仅单机”“Gemma未接入”“NIM卡永久禁止切割”不再代表新版接口。
 
 ## 当前密码管理与仓库副本
 

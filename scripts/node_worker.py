@@ -1,0 +1,485 @@
+#!/usr/bin/python3 -I
+"""Unprivileged SSH/local worker. Fixed JSON protocol; no arbitrary shell or Docker exec."""
+import base64
+import copy
+import csv
+import fcntl
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+CONFIG = Path.home() / '.config/gpu-harbor/node.json'
+STATE = Path(os.getenv('GPU_HARBOR_NODE_STATE', str(Path.home() / '.local/share/gpu-harbor-node')))
+DISCOVERY = Path('/usr/local/libexec/gpu-harbor-discovery.py')
+IDENTIFIER = re.compile(r'[a-z][a-z0-9-]{0,47}')
+RESOURCE = re.compile(r'(?:GPU|MIG)-[a-fA-F0-9-]{36}')
+
+
+def error(message):
+    raise ValueError(message)
+
+
+def config():
+    if not CONFIG.is_file():
+        error('节点配置文件不存在')
+    st = CONFIG.stat()
+    if st.st_uid not in [0, os.getuid()] or st.st_mode & 0o022 or CONFIG.is_symlink():
+        error('节点配置所有者或权限不安全')
+    value = json.loads(CONFIG.read_text())
+    if not isinstance(value.get('services', {}), dict) or not isinstance(value.get('templates', {}), dict):
+        error('节点服务配置格式错误')
+    return value
+
+
+def state():
+    p = STATE / 'replicas.json'
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def save_state(value):
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = STATE / ('replicas.' + str(os.getpid()) + '.tmp')
+    tmp.write_text(json.dumps(value)); tmp.chmod(0o600)
+    tmp.replace(STATE / 'replicas.json')
+
+
+def command(*args, timeout=30):
+    p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    if p.returncode:
+        error('节点命令失败；请检查 Docker/GPU 权限及实际状态')
+    return p.stdout
+
+
+def discovery():
+    spec = importlib.util.spec_from_file_location('harbor_hardware', DISCOVERY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def mig_call(request):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(180); s.connect('/run/gpu-harbor-mig.sock')
+        s.sendall(json.dumps(request).encode()); s.shutdown(socket.SHUT_WR)
+        chunks, size = [], 0
+        while chunk := s.recv(65536):
+            size += len(chunk)
+            if size > 2 * 1024 * 1024:
+                error('MIG 响应过大')
+            chunks.append(chunk)
+    result = json.loads(b''.join(chunks))
+    if 'error' in result and 'ok' not in result:
+        error(result['error'])
+    return result
+
+
+def inspect(name):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', name):
+        error('容器名称无效')
+    return json.loads(command('/usr/bin/docker', 'inspect', '--type=container', name))[0]
+
+
+def definitions(cfg):
+    result = copy.deepcopy(cfg.get('services', {}))
+    for sid, item in state().items():
+        if sid in result:
+            error('节点服务ID冲突')
+        result[sid] = item
+    for sid, item in result.items():
+        if not IDENTIFIER.fullmatch(sid) or not isinstance(item, dict):
+            error('服务ID无效')
+    return result
+
+
+def gpu_refs(container):
+    ids = []
+    for request in container.get('HostConfig', {}).get('DeviceRequests') or []:
+        ids.extend(request.get('DeviceIDs') or (['all'] if request.get('Count') == -1 else []))
+    if ids:
+        return sorted(set(ids))
+    for env in container.get('Config', {}).get('Env') or []:
+        if env.startswith('NVIDIA_VISIBLE_DEVICES='):
+            ids.extend(x for x in env.split('=', 1)[1].split(',') if x and x not in ['none', 'void'])
+    return sorted(set(ids))
+
+
+def secret(item):
+    if not item.get('api_key_file'):
+        return None
+    p = Path(item['api_key_file'])
+    st = p.stat()
+    if st.st_uid not in [0, os.getuid()] or st.st_mode & 0o077:
+        error('上游密钥文件必须限制为所有者访问')
+    raw = p.read_text().strip()
+    if p.suffix == '.json':
+        raw = json.loads(raw)[item.get('api_key_field', 'api_key')]
+    if not isinstance(raw, str) or '\n' in raw or '\r' in raw:
+        error('上游密钥格式错误')
+    return raw
+
+
+def model_request(item, path, body=None):
+    port = item.get('port')
+    if type(port) is not int or not 1024 <= port <= 65535:
+        error('模型端口无效')
+    headers = {'Content-Type': 'application/json'}
+    key = secret(item)
+    if key:
+        headers['Authorization'] = 'Bearer ' + key
+    request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=None if body is None else json.dumps(body).encode(), headers=headers)
+    # Do not inherit HTTP_PROXY or follow redirects to another endpoint.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=180 if body is not None else 3)
+
+
+def live_endpoint(item, container):
+    value = dict(item)
+    if item.get('created_by_harbor') and container['State'].get('Running'):
+        bindings = container.get('NetworkSettings', {}).get('Ports', {}).get(str(item.get('container_port', 8000)) + '/tcp')
+        if bindings:
+            value['port'] = int(bindings[0]['HostPort'])
+    return value
+
+
+def container_fingerprint(item, container):
+    value = {'item': item, 'id': container['Id'], 'image': container.get('Image'),
+             'state': {k: container.get('State', {}).get(k) for k in ['Status', 'Running', 'Pid', 'StartedAt', 'FinishedAt']}, 'gpu': gpu_refs(container)}
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def snapshot():
+    cfg = config(); items = definitions(cfg)
+    try:
+        hardware = mig_call({'action': 'status'})
+        cards, mig_available = hardware['gpus'], True
+    except Exception:
+        cards, mig_available = discovery().inventory(), False
+    try:
+        metrics = command('/usr/bin/nvidia-smi', '--query-gpu=uuid,utilization.gpu,temperature.gpu,power.draw', '--format=csv,noheader,nounits')
+        for row in csv.reader(metrics.splitlines()):
+            card = next((g for g in cards if g['uuid'] == row[0].strip()), None)
+            if card:
+                for name, value in zip(['utilization', 'temperature', 'power_w'], row[1:]):
+                    card[name] = float(value) if re.fullmatch(r'[\d.]+', value.strip()) else None
+    except Exception:
+        pass
+    services = []
+    for sid, item in items.items():
+        try:
+            container = inspect(item['container'])
+            item = live_endpoint(item, container)
+            running = container['State'].get('Running', False)
+            ready = False
+            if running and item.get('served_name') and item.get('port'):
+                try:
+                    with model_request(item, '/v1/models') as r:
+                        result = json.loads(r.read(1024 * 1024))
+                        ready = r.status == 200 and any(x.get('id') == item['served_name'] for x in result.get('data', []))
+                except Exception:
+                    pass
+            services.append({'id': sid, 'container': item['container'], 'name': item.get('name', sid),
+                             'served_name': item.get('served_name'), 'alias': item.get('alias'),
+                             'state': 'ready' if ready else ('starting' if item.get('served_name') else 'running') if running else 'stopped',
+                             'running': running, 'gpu_refs': gpu_refs(container),
+                             'allow_start': bool(item.get('allow_start')), 'allow_stop': bool(item.get('allow_stop')),
+                             'fingerprint': container_fingerprint(item, container), 'error': None})
+        except Exception:
+            services.append({'id': sid, 'name': item.get('name', sid), 'container': item.get('container'),
+                             'state': 'unknown', 'running': None, 'gpu_refs': [], 'served_name': item.get('served_name'),
+                             'alias': item.get('alias'), 'error': '容器不可读取'})
+    resources = []
+    for card in cards:
+        # Non-MIG GPUs are still valid whole-card model resources.
+        if card['mode'] != 'Enabled' and (not card.get('supported') or card['mode'] == card.get('pending_mode')):
+            resources.append({'id': card['uuid'], 'gpu_uuid': card['uuid'], 'kind': 'gpu', 'memory_mib': card.get('memory_total_mib')})
+        for m in card.get('migs', []):
+            p = next((p for p in card.get('profiles', []) if p['name'] == m['profile']), None)
+            resources.append({'id': m['uuid'], 'gpu_uuid': card['uuid'], 'kind': 'mig', 'profile': m['profile'],
+                              'memory_mib': p['memory_gib'] * 1024 if p else None})
+    for resource in resources:
+        resource['services'] = [s['id'] for s in services if resource['id'] in s['gpu_refs'] or resource['gpu_uuid'] in s['gpu_refs'] or 'all' in s['gpu_refs']]
+    templates = [{'id': sid, 'name': x.get('name', sid), 'alias': x.get('alias'), 'served_name': x.get('served_name'),
+                  'allow_create': bool(x.get('allow_create')), 'min_memory_mib': x.get('min_memory_mib'),
+                  'resource_kinds': x.get('resource_kinds', []), 'gpu_products': x.get('gpu_products', [])}
+                 for sid, x in cfg.get('templates', {}).items()]
+    mem = dict(re.findall(r'^(MemTotal|MemAvailable):\s+(\d+)', Path('/proc/meminfo').read_text(), re.M))
+    return {'gpus': cards, 'resources': resources, 'services': services, 'templates': templates,
+            'host_memory_total': int(mem['MemTotal']) * 1024, 'host_memory_available': int(mem['MemAvailable']) * 1024,
+            'mig_available': mig_available, 'sampled_at': time.time()}
+
+
+def lifecycle_plan(request):
+    cfg = config(); sid = request.get('service_id'); item = definitions(cfg).get(sid)
+    action = request.get('action')
+    if item is None or action not in ['start', 'stop'] or not item.get('allow_' + action):
+        error('节点策略不允许此服务操作')
+    c = inspect(item['container'])
+    return {'service_id': sid, 'action': action, 'container': item['container'],
+            'fingerprint': container_fingerprint(item, c)}
+
+
+def lifecycle_apply(request):
+    plan = lifecycle_plan(request)
+    if plan['fingerprint'] != request.get('fingerprint'):
+        error('容器状态或策略已变化，请重新预览')
+    command('/usr/bin/docker', plan['action'], plan['container'], timeout=90)
+    return {'ok': True, 'container': plan['container']}
+
+
+def batch_plan(request):
+    operations = request.get('operations', [])
+    if not isinstance(operations, list) or not 1 <= len(operations) <= 16:
+        error('每个节点需选择1～16张卡')
+    ids = [x.get('gpu_uuid') for x in operations]
+    if len(set(ids)) != len(ids):
+        error('不能重复选择同一张卡')
+    cfg = config(); defs = definitions(cfg); snap = snapshot()
+    if not snap['mig_available']:
+        error('该节点的 MIG 特权组件尚未连接')
+    affected, layouts = {}, []
+    library = discovery()
+    for op in operations:
+        card = next((g for g in snap['gpus'] if g['uuid'] == op.get('gpu_uuid')), None)
+        if not card or not card.get('supported'):
+            error('目标GPU不存在或不支持MIG')
+        if not all(card.get('policy', {}).get(x) for x in ['allow_changes', 'maintenance']):
+            error('服务器策略未授权该卡维护，不能先停止模型')
+        if op.get('mode') not in ['partition', 'clear', 'full'] or card['mode'] != card['pending_mode']:
+            error('操作无效或模式存在pending变更')
+        layout = library.arrange(op.get('profiles', []), card['profiles']) if op['mode'] == 'partition' else []
+        if op['mode'] != 'partition' and op.get('profiles'):
+            error('释放/整卡操作不能附带分区规格')
+        related = {card['uuid'], *[m['uuid'] for m in card.get('migs', [])]}
+        for service in snap['services']:
+            if service.get('running') is None:
+                error('有已登记服务不可读取，无法安全确认依赖')
+            if service['running'] and (related.intersection(service['gpu_refs']) or 'all' in service['gpu_refs'] or any(x.isdigit() for x in service['gpu_refs'])):
+                if not defs[service['id']].get('allow_stop'):
+                    error('受影响服务 '+service['name']+' 未授权暂停')
+                affected[service['id']] = service
+        layouts.append({**op, 'layout': layout, 'before_migs': card.get('migs', [])})
+    selected = set(ids)
+    for g in snap['gpus']:
+        if g['uuid'] in selected:
+            selected.update(m['uuid'] for m in g.get('migs', []))
+    registered = {s['container'] for s in snap['services']}
+    for cid in command('/usr/bin/docker', 'ps', '-q').split():
+        c = json.loads(command('/usr/bin/docker', 'inspect', cid))[0]
+        refs = gpu_refs(c)
+        if c['Name'].lstrip('/') not in registered and (selected.intersection(refs) or 'all' in refs or any(x.isdigit() for x in refs)):
+            error('目标卡存在未接入的GPU容器，不能自动暂停；请先登记或人工处理')
+    fingerprint = hashlib.sha256(json.dumps({'operations': layouts, 'affected': affected, 'cfg': cfg}, sort_keys=True).encode()).hexdigest()
+    return {'operations': operations, 'layouts': layouts, 'affected_services': list(affected.values()), 'fingerprint': fingerprint}
+
+
+def batch_apply(request):
+    plan = batch_plan(request)
+    if request.get('fingerprint') != plan['fingerprint']:
+        error('节点布局、容器或策略变化，请重新预览')
+    stopped, results = [], []
+    try:
+        # Validate all dependencies before stopping the first one. Never auto-restart
+        # services after a layout change because their original MIG UUIDs may be invalid.
+        for service in plan['affected_services']:
+            command('/usr/bin/docker', 'stop', service['container'], timeout=90)
+            stopped.append(service['id'])
+        for op in plan['operations']:
+            hardware_plan = mig_call({'action': 'plan', **op})
+            result = mig_call({'action': 'apply', **op, 'fingerprint': hardware_plan['fingerprint']})
+            results.append({'gpu_uuid': op['gpu_uuid'], **result})
+            if not result.get('ok'):
+                break
+        return {'ok': len(results) == len(plan['operations']) and all(x.get('ok') for x in results), 'stopped_services': stopped, 'results': results}
+    except Exception:
+        return {'ok': False, 'stopped_services': stopped, 'results': results,
+                'error': '操作中止，部分服务可能已暂停；请核查布局和设备占用，不会自动重启服务或回滚硬件'}
+
+
+class DockerConnection(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(90); self.sock.connect('/var/run/docker.sock')
+
+
+def docker_api(path, body):
+    conn = DockerConnection('localhost', timeout=90)
+    try:
+        conn.request('POST', path, json.dumps(body).encode(), {'Content-Type': 'application/json'})
+        response = conn.getresponse(); raw = response.read(1024 * 1024)
+        if response.status >= 400:
+            error('Docker操作失败；请检查节点实际容器状态')
+        return json.loads(raw) if raw else {}
+    finally:
+        conn.close()
+
+
+def replica_payload(template, resource, name, cfg):
+    source = inspect(template['container'])
+    host = copy.deepcopy(source['HostConfig'])
+    if host.get('AutoRemove') or host.get('Privileged') or host.get('ContainerIDFile') or host.get('NetworkMode') not in ['default', 'bridge', 'host']:
+        error('模板使用不支持的网络/特权/自动删除配置；需单独适配')
+    if (source['Config'].get('Labels') or {}).get('com.docker.compose.project'):
+        error('Compose模板需先独立迁出管理，避免编排器覆盖')
+    payload = copy.deepcopy(source['Config'])
+    payload['Image'] = source['Image']  # use cached immutable image, never pull
+    payload['Hostname'] = name
+    env = [v for v in payload.get('Env', []) if not v.startswith(('NVIDIA_VISIBLE_DEVICES=', 'CUDA_VISIBLE_DEVICES='))]
+    if template.get('auto_profile'):
+        env = [v for v in env if not v.startswith('NIM_MODEL_PROFILE=')]
+    payload['Env'] = env
+    host['DeviceRequests'] = [{'Driver': 'nvidia', 'DeviceIDs': [resource['id']], 'Capabilities': [['gpu']]}]
+    host.pop('Binds', None); host.pop('Mounts', None)
+    mounts = []
+    for m in source.get('Mounts', []):
+        if m['Type'] not in ['volume', 'bind']:
+            error('模板含不支持的挂载类型')
+        mount = {'Type': m['Type'], 'Source': m.get('Name') if m['Type'] == 'volume' else m['Source'],
+                 'Target': m['Destination'], 'ReadOnly': not m.get('RW', True)}
+        if m['Type'] == 'bind' and m.get('Propagation'):
+            mount['BindOptions'] = {'Propagation': m['Propagation']}
+        mounts.append(mount)
+    host['Mounts'] = mounts
+    if host.get('NetworkMode') == 'host':
+        error('新副本需要独立回环端口，不支持host网络模板克隆')
+    port = str(template.get('container_port', 8000)) + '/tcp'
+    host['PublishAllPorts'] = False
+    host['PortBindings'] = {port: [{'HostIp': '127.0.0.1', 'HostPort': ''}]}
+    payload['ExposedPorts'] = {port: {}}
+    payload['HostConfig'] = host
+    payload['Labels'] = {**(payload.get('Labels') or {}), 'gpu-harbor.replica': 'true'}
+    return payload, source
+
+
+def replica_plan(request):
+    cfg = config(); template = cfg.get('templates', {}).get(request.get('template_id'))
+    if not template or not template.get('allow_create'):
+        error('该模板未授权创建副本')
+    if not IDENTIFIER.fullmatch(template.get('alias', '')) or not template.get('served_name'):
+        error('模板必须配置有效模型别名和上游模型ID')
+    resource_id = request.get('resource_id', '')
+    if not isinstance(resource_id, str) or not RESOURCE.fullmatch(resource_id):
+        error('GPU/MIG资源ID无效')
+    snap = snapshot(); resource = next((r for r in snap['resources'] if r['id'] == resource_id), None)
+    if not resource or resource['services']:
+        error('目标资源不存在或已被登记服务占用')
+    parent = next(g for g in snap['gpus'] if g['uuid'] == resource['gpu_uuid'])
+    if resource['kind'] not in template.get('resource_kinds', []) or parent['name'] not in template.get('gpu_products', []):
+        error('模板未声明该GPU型号/整卡或MIG类型已经验证可用')
+    minimum = template.get('min_memory_mib')
+    if not isinstance(minimum, (int, float)) or minimum <= 0 or resource.get('memory_mib') is None or resource['memory_mib'] < minimum:
+        error('模板显存要求未配置或目标资源显存不足')
+    # Refuse other running containers that can access the selected GPU; never
+    # assume unregistered containers (including another scheduler) are harmless.
+    running = command('/usr/bin/docker', 'ps', '-q').split()
+    known_pids = set()
+    for cid in running:
+        c = json.loads(command('/usr/bin/docker', 'inspect', cid))[0]
+        refs = gpu_refs(c)
+        if refs and (resource_id in refs or resource['gpu_uuid'] in refs or 'all' in refs or any(r.isdigit() for r in refs)):
+            error('目标GPU可能被其他运行中容器占用，请先隔离GPU归属')
+        if refs:
+            known_pids.update(re.findall(r'\b\d+\b', command('/usr/bin/docker', 'top', cid, '-eo', 'pid')))
+    if any(p['pid'] not in known_pids for p in parent.get('processes', [])):
+        error('目标卡上存在未登记的非容器GPU占用，请先核查')
+    payload, source = replica_payload(template, resource, 'harbor-preview', cfg)
+    available = int(re.search(r'MemAvailable:\s+(\d+)', Path('/proc/meminfo').read_text())[1]) * 1024
+    if not source['HostConfig'].get('Memory') or source['HostConfig']['Memory'] > available:
+        error('模板未设置主机内存上限或节点可用内存不足')
+    fingerprint = hashlib.sha256(json.dumps({'template': template, 'source_id': source['Id'], 'payload': payload, 'resource': resource}, sort_keys=True).encode()).hexdigest()
+    return {'template_id': request['template_id'], 'resource_id': resource_id, 'resource': resource,
+            'host_memory_bytes': source['HostConfig']['Memory'], 'host_available_bytes': available,
+            'alias': template.get('alias'), 'served_name': template.get('served_name'), 'fingerprint': fingerprint}
+
+
+def replica_apply(request):
+    plan = replica_plan(request)
+    if request.get('fingerprint') != plan['fingerprint']:
+        error('模板或资源状态变化，请重新预览')
+    cfg = config(); template = cfg['templates'][plan['template_id']]
+    sid = 'r-' + os.urandom(8).hex(); name = 'gpu-harbor-' + sid
+    payload, _ = replica_payload(template, plan['resource'], name, cfg)
+    created = docker_api('/containers/create?name=' + name, payload)
+    # Persist the allowlist before starting; failed starts remain inspectable.
+    entries = state()
+    item = {k: v for k, v in template.items() if k in ['name', 'served_name', 'alias', 'api_key_file', 'api_key_field']}
+    entries[sid] = {**item, 'container': name, 'container_port': int(template.get('container_port', 8000)),
+                    'allow_start': True, 'allow_stop': True, 'created_by_harbor': True}
+    save_state(entries)
+    try:
+        docker_api('/containers/' + created['Id'] + '/start', {})
+        c = inspect(name)
+        port = c['NetworkSettings']['Ports'][str(template.get('container_port', 8000)) + '/tcp'][0]['HostPort']
+        entries[sid]['port'] = int(port); save_state(entries)
+        return {'ok': True, 'service_id': sid, 'container': name, 'ready': False}
+    except Exception:
+        return {'ok': False, 'service_id': sid, 'container': name, 'error': '副本已创建但启动/端口发现失败；保留容器供检查'}
+
+
+def proxy(request):
+    item = definitions(config()).get(request.get('service_id'))
+    if not item or not item.get('served_name') or request.get('path') not in ['/v1/chat/completions', '/v1/completions']:
+        error('上游模型或接口无效')
+    container = inspect(item['container'])
+    if not container['State'].get('Running'):
+        error('模型容器未运行')
+    item = live_endpoint(item, container)
+    body = request.get('body')
+    if not isinstance(body, dict):
+        error('请求正文无效')
+    body['model'] = item['served_name']
+    try:
+        response = model_request(item, request['path'], body)
+    except urllib.error.HTTPError as exc:
+        print(json.dumps({'status': exc.code, 'content_type': 'application/json'}), flush=True)
+        return
+    with response:
+        print(json.dumps({'status': response.status, 'content_type': response.headers.get('Content-Type', 'application/json')}), flush=True)
+        while chunk := response.read1(8192):
+            print(json.dumps({'chunk': base64.b64encode(chunk).decode()}), flush=True)
+        print(json.dumps({'end': True}), flush=True)
+
+
+def main():
+    if len(sys.argv) != 1:
+        error('节点worker不接受命令行参数')
+    raw = sys.stdin.buffer.readline(2 * 1024 * 1024 + 1)
+    if len(raw) > 2 * 1024 * 1024:
+        error('节点请求过大')
+    request = json.loads(raw)
+    op = request.get('op')
+    if op == 'proxy':
+        proxy(request); return
+    readonly = {'snapshot': lambda: snapshot(), 'lifecycle_plan': lambda: lifecycle_plan(request),
+                'batch_plan': lambda: batch_plan(request), 'replica_plan': lambda: replica_plan(request)}
+    mutations = {'lifecycle_apply': lambda: lifecycle_apply(request), 'batch_apply': lambda: batch_apply(request), 'replica_apply': lambda: replica_apply(request)}
+    if op in readonly:
+        result = readonly[op]()
+    elif op in mutations:
+        STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (STATE / 'operations.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = mutations[op]()
+    else:
+        error('节点操作不受支持')
+    print(json.dumps(result))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        message = str(exc) if isinstance(exc, ValueError) else '节点操作失败，请检查节点连接、策略及实际状态'
+        print(json.dumps({'error': message}), flush=True); sys.exit(1)

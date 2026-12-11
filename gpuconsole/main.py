@@ -19,6 +19,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cluster import Cluster, MODELS
 from .mig import MigManager, ensure_shared, gpu_role, validate_uuid
+from .fleet import Fleet
+from .fleet_api import register_fleet
 from .store import Store, digest, verify_password
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -70,9 +72,10 @@ class PlanInput(BaseModel):
     gpu_uuid: str | None = None
 
 
-def create_app(directory=None, cluster=None, transport=None, poll=True, mig_manager=None):
+def create_app(directory=None, cluster=None, transport=None, poll=True, mig_manager=None, fleet_manager=None):
     store = Store(directory or os.getenv('CONSOLE_DATA', str(ROOT / 'data')))
     store.init_admin()
+    fleet = fleet_manager or Fleet(store.directory)
     cluster = cluster or Cluster()
     plans = {}
     mig = mig_manager or MigManager()
@@ -142,9 +145,11 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
             raise HTTPException(403, '首次登录或升级后必须先修改管理员密码')
         return session
 
+    register_fleet(app, store, admin, fleet)
+
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.3.0'}
+        return {'status': 'ok', 'version': '0.4.0'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):
@@ -289,8 +294,9 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
         return {'ok': True}
 
     @app.post('/api/keys')
-    def create_key(body: KeyInput, s=Depends(admin)):
-        if any(m not in MODELS for m in body.models):
+    async def create_key(body: KeyInput, s=Depends(admin)):
+        catalog = {**MODELS, **await fleet.catalog()}
+        if any(m not in catalog for m in body.models):
             raise HTTPException(400, '模型授权无效')
         if not store.rows('SELECT id FROM clients WHERE id=? AND enabled=1', (body.client_id,)):
             raise HTTPException(400, '用户不存在或已停用')
@@ -349,9 +355,10 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
         return rows[0]
 
     @app.get('/v1/models')
-    def api_models(request: Request):
+    async def api_models(request: Request):
         key = api_key(request)
-        return {'object': 'list', 'data': [{'id': MODELS[m]['served_name'], 'object': 'model', 'owned_by': MODELS[m]['publisher']} for m in json.loads(key['models'])]}
+        catalog = {**MODELS, **await fleet.catalog()}
+        return {'object': 'list', 'data': [{'id': catalog[m]['served_name'], 'object': 'model', 'owned_by': catalog[m]['publisher']} for m in json.loads(key['models']) if m in catalog]}
 
     async def proxy(request: Request, endpoint):
         key = api_key(request)
@@ -368,7 +375,8 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
                 raise ValueError()
         except (ValueError, UnicodeDecodeError):
             raise HTTPException(400, '请求必须为 JSON 对象')
-        model_id = next((m for m, v in MODELS.items() if body.get('model') in [m, v['served_name']]), None)
+        catalog = {**MODELS, **await fleet.catalog()}
+        model_id = next((m for m, v in catalog.items() if body.get('model') in [m, v['served_name']]), None)
         if model_id not in json.loads(key['models']):
             raise HTTPException(403, '此 API Key 未获该模型授权')
         if not isinstance(body.get('stream', False), bool):
@@ -380,7 +388,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
                 raise HTTPException(400, field + ' 须为 1～4096 的整数')
         if 'max_tokens' not in body and 'max_completion_tokens' not in body:
             body['max_tokens'] = 512
-        body['model'] = MODELS[model_id]['served_name']
+        body['model'] = catalog[model_id]['served_name']
         now = time.time()
         async with gate:
             q = counters[key['id']]
@@ -406,16 +414,19 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
                 active[key['id']] = max(0, active[key['id']] - 1)
                 store.finish_call(call_id, status, started, usage, error)
 
-        model = cluster.model(model_id)
+        model = catalog[model_id] if model_id.startswith('nim:') else cluster.model(model_id)
         if not model or model['state'] != 'ready':
             finish(503, error='model_not_ready')
             return JSONResponse({'error': {'message': '模型尚未就绪，请联系管理员启动服务', 'type': 'service_unavailable'}}, status_code=503)
         try:
-            credential_path = Path(os.getenv('NIM_CREDENTIALS', '/home/horde/k8s-setup/nim-mig/api-keys.json'))
-            credentials = json.loads(credential_path.read_text())
-            upstream_key = next(m['api_key'] for m in credentials['models'] if m['service'] == MODELS[model_id]['deployment'])
-            req = app.state.http.build_request('POST', model['_upstream'] + endpoint, json=body, headers={'Authorization': 'Bearer ' + upstream_key})
-            response = await app.state.http.send(req, stream=True)
+            if model_id.startswith('nim:'):
+                response = await fleet.proxy(model_id, body, endpoint)
+            else:
+                credential_path = Path(os.getenv('NIM_CREDENTIALS', '/home/horde/k8s-setup/nim-mig/api-keys.json'))
+                credentials = json.loads(credential_path.read_text())
+                upstream_key = next(m['api_key'] for m in credentials['models'] if m['service'] == MODELS[model_id]['deployment'])
+                req = app.state.http.build_request('POST', model['_upstream'] + endpoint, json=body, headers={'Authorization': 'Bearer ' + upstream_key})
+                response = await app.state.http.send(req, stream=True)
         except asyncio.CancelledError:
             finish(499, error='client_disconnected')
             raise

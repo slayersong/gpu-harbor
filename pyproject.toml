@@ -1,6 +1,6 @@
 [project]
 name = "gpu-harbor"
-version = "0.3.0"
+version = "0.4.0"
 description = "Private GPU operations console and per-client model API gateway"
 requires-python = ">=3.11"
 

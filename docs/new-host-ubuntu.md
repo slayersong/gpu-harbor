@@ -1,3 +1,5 @@
+> v0.4更新：[多节点与Docker NIM接入](../doc/multi-node-model-pool.md)现已支持。Docker资源池模式不要求先迁入K8s；本文固定两模型的限制仅指旧K8s适配器。
+
 # 新 Ubuntu 机器部署：Kubernetes、HAMi 与 GPU Harbor
 
 适用场景：新机器已经安装 NVIDIA 驱动、Docker、MIG 和 NIM，需要安装本项目。以下命令面向 **Ubuntu 24.04、x86_64、普通 sudo 用户、单机实验环境**。其他系统/架构不要直接执行。文档日期：2026-12-09。

@@ -1,5 +1,7 @@
 # GPU Harbor 功能文档
 
+- [多节点、Docker NIM 接入与同模型多副本资源池](multi-node-model-pool.md)
+
 - [多 GPU 用途管理与 MIG 切割、释放和恢复整卡](multi-gpu-mig.md)
 
 - [管理员密码、强制首次改密与 SSH 重置](admin-passwords.md)
