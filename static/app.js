@@ -199,7 +199,8 @@ function render(){
  const stale=useFleet?fleetState.nodes.some(n=>!n.online):(data.cluster.errors.length || !data.cluster.sampled_at || Date.now()/1000-data.cluster.sampled_at>35);
  $('#connection-label').textContent=stale?'采样异常':'实时连接';
  $('.live-label .status-dot').style.background=stale?'var(--amber)':'var(--mint)';
- $('#sample-time').textContent=data.cluster.sampled_at?'最近采样 '+new Date(data.cluster.sampled_at*1000).toLocaleTimeString('zh-CN')+' · 每 10 秒更新':'等待首次采样';
+ const sampleTime=useFleet?fleetState.sampled_at:data.cluster.sampled_at;
+ $('#sample-time').textContent=sampleTime?'最近采样 '+new Date(sampleTime*1000).toLocaleTimeString('zh-CN')+' · 每 10 秒更新':'等待首次采样';
  if(page==='security'){renderSecurity();return}
  const warning=stale?'<div class="notice danger">⚠ '+esc(useFleet?'部分节点不可达；离线节点只展示最后采样，不能执行变更':(data.cluster.errors.join('；')||'数据已过期，请检查集群连接'))+'</div>':'';
  content.innerHTML=warning+({overview,resources,models,nodes,clients,keys,activity,connect}[page])();
