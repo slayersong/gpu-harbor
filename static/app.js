@@ -41,12 +41,42 @@ function models(){
 function fleetGuide(){
  openModal('接入服务器与现有 Docker NIM',`<p>每个节点安装普通用户worker，登记允许管理的容器、模型别名和可创建副本的模板。后台通过专用SSH身份连接远端；私钥和上游Key不会发送到浏览器。</p><p>无需把现有Docker NIM迁入K8s。MIG硬件操作仍由节点本机受保护的组件执行；模板创建、容器启停分别由节点策略授权。</p><p><a href="https://github.com/slayersong/gpu-harbor/blob/main/doc/multi-node-model-pool.md" target="_blank" rel="noopener">打开完整节点接入、模板与权限说明 ↗</a></p>`);
 }
+// Driver-reported profile capacity and placements, never a VRAM division estimate.
+function migCountsFit(profiles,counts){
+ const selected=[];
+ for(const p of profiles){const count=counts[p.id]||0;if(!Number.isInteger(count)||count<0||count>p.max_instances)return false;for(let i=0;i<count;i++)selected.push(p)}
+ if(selected.length>16)return false;
+ selected.sort((a,b)=>b.size-a.size);
+ function place(i,used){if(i===selected.length)return true;const p=selected[i];if(!Array.isArray(p.starts)||!Number.isInteger(p.size)||p.size<1)return false;return p.starts.some(start=>{const slots=Array.from({length:p.size},(_,j)=>start+j);return slots.every(x=>!used.has(x))&&place(i+1,new Set([...used,...slots]))})}
+ return place(0,new Set());
+}
+function migQuantityFields(card,prefix){
+ const profiles=card.profiles||[];
+ return `<div class="mig-quantities" data-mig-quantities><p class="inline-note">选择创建数量（份），不是输入显存。规格、每份容量及数量上限来自此卡驱动；不兼容的组合会禁选。</p>${profiles.map(p=>`<label>${esc(p.name)} · 每份 ${num(p.memory_gib,2)} GiB · 创建数量（最多 ${p.max_instances} 份）<select name="${prefix}${p.id}" aria-label="${esc(p.name)} 创建数量（份）">${Array.from({length:p.max_instances+1},(_,n)=>`<option value="${n}">${n===0?'不创建（0 份）':n+' 份'}</option>`).join('')}</select></label>`).join('')||'<p class="notice warning">驱动未提供可用的标准计算 MIG 规格，暂不能选择切割方案。</p>'}<p class="mig-selection-summary" aria-live="polite"></p></div>`;
+}
+function updateMigSubmit(form){
+ const groups=[...form.querySelectorAll('[data-mig-quantities]')].filter(g=>!g.hidden);
+ $('button[type=submit]',form).disabled=groups.some(g=>g.dataset.ready!=='true');
+}
+function wireMigQuantity(form,card,prefix,scope=form,mode=null){
+ const group=$('[data-mig-quantities]',scope),profiles=card.profiles||[];
+ const read=()=>Object.fromEntries(profiles.map(p=>[p.id,Number($(`[name="${prefix}${p.id}"]`,group).value)]));
+ function update(){
+  const counts=read(),total=Object.values(counts).reduce((a,b)=>a+b,0),valid=migCountsFit(profiles,counts);
+  group.hidden=!!mode&&mode.value!=='partition';
+  for(const p of profiles){const field=$(`[name="${prefix}${p.id}"]`,group);field.disabled=group.hidden;for(const option of field.options)option.disabled=!migCountsFit(profiles,{...counts,[p.id]:Number(option.value)})}
+  group.dataset.ready=String(total>0&&valid);
+  $('.mig-selection-summary',group).textContent=!total?'尚未选择分区数量':valid?'将创建 '+total+' 个 MIG 实例：'+profiles.filter(p=>counts[p.id]).map(p=>counts[p.id]+' × '+p.name+'（每份 '+num(p.memory_gib,2)+' GiB）').join(' + '):'此组合无法放入该卡，请调整数量';
+  updateMigSubmit(form);
+ }
+ group.addEventListener('change',update);if(mode)mode.addEventListener('change',update);update();
+}
 function fleetMigDialog(){
  const selected=fleetCards().filter(x=>selectedGpus.has(x.key));
  if(!selected.length){toast('请先选择GPU');return}
  if(selected.some(x=>!x.node.online)){toast('所选节点离线，不能变更');return}
- openModal('批量切割 / 重建 / 恢复整卡',`<form id="fleet-mig-form"><div class="notice warning">每张卡可选择不同方案。预览将检查节点维护授权，并列出要暂停的NIM和模型服务；执行后不会自动恢复旧MIG UUID绑定。</div>${selected.map((x,i)=>`<fieldset><legend>${esc(x.node.name)} / GPU ${x.gpu.index}</legend><p class="serial">${esc(x.gpu.uuid)}</p><label>操作<select name="mode-${i}"><option value="partition">切割 / 重建MIG</option><option value="full">合并为整卡（关闭MIG）</option><option value="clear">释放全部实例（保留MIG模式）</option></select></label>${x.gpu.profiles.map(p=>`<label>${esc(p.name)} · ${num(p.memory_gib,2)} GiB / 份<input type="number" name="p-${i}-${p.id}" min="0" max="${p.max_instances}" value="0" step="1"></label>`).join('')}</fieldset>`).join('')}<p class="form-error"></p><button class="primary" type="submit">检查依赖并预览暂停确认</button></form>`);
- const form=$('#fleet-mig-form');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const f=new FormData(form);const operations=selected.map((x,i)=>{const mode=f.get('mode-'+i),profiles=[];if(mode==='partition')for(const p of x.gpu.profiles){const count=Number(f.get('p-'+i+'-'+p.id));if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('MIG份数无效');for(let j=0;j<count;j++)profiles.push(p.id)}if(mode==='partition'&&!profiles.length)throw Error('切割时至少选择一个分区');return {node_id:x.node.id,gpu_uuid:x.gpu.uuid,mode,profiles}});await previewFleet({kind:'mig_batch',operations})})};
+ openModal('批量切割 / 重建 / 恢复整卡',`<form id="fleet-mig-form"><div class="notice warning">每张卡可选择不同方案。预览将检查节点维护授权，并列出要暂停的NIM和模型服务；执行后不会自动恢复旧MIG UUID绑定。</div>${selected.map((x,i)=>`<fieldset><legend>${esc(x.node.name)} / GPU ${x.gpu.index}</legend><p class="serial">${esc(x.gpu.uuid)}</p><label>操作<select name="mode-${i}"><option value="partition">切割 / 重建MIG</option><option value="full">合并为整卡（关闭MIG）</option><option value="clear">释放全部实例（保留MIG模式）</option></select></label>${migQuantityFields(x.gpu,'p-'+i+'-')}</fieldset>`).join('')}<p class="form-error"></p><button class="primary" type="submit">检查依赖并预览暂停确认</button></form>`);
+ const form=$('#fleet-mig-form');selected.forEach((x,i)=>wireMigQuantity(form,x.gpu,'p-'+i+'-',form.querySelectorAll('fieldset')[i],$(`[name="mode-${i}"]`,form)));form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const f=new FormData(form);const operations=selected.map((x,i)=>{const mode=f.get('mode-'+i),profiles=[];if(mode==='partition')for(const p of x.gpu.profiles){const count=Number(f.get('p-'+i+'-'+p.id));if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('MIG份数无效');for(let j=0;j<count;j++)profiles.push(p.id)}if(mode==='partition'&&!profiles.length)throw Error('切割时至少选择一个分区');return {node_id:x.node.id,gpu_uuid:x.gpu.uuid,mode,profiles}});await previewFleet({kind:'mig_batch',operations})})};
 }
 function replicaDialog(alias=''){
  const templates=fleetState.nodes.filter(n=>n.online).flatMap(n=>n.templates.filter(t=>t.allow_create&&t.alias).map(t=>({node:n,template:t})));
@@ -294,8 +324,8 @@ function gpuRoleDialog(uuid){
 }
 function migLayoutDialog(uuid){
  const card=migState.gpus.find(g=>g.uuid===uuid);if(!card)return;
- openModal('切割 / 重建 MIG',`<form id="mig-layout-form"><p class="serial">${esc(uuid)}</p><div class="notice warning">该卡原有分区将全部销毁后重建。请先停止相关任务及 GPU 管理器。不能跨卡合并显存。</div>${(card.profiles||[]).map(p=>`<label>${esc(p.name)} · 每份约 ${num(p.memory_gib,2)} GiB<input type="number" name="profile-${p.id}" min="0" max="${p.max_instances}" value="0" step="1"></label>`).join('')}<p class="inline-note">填写每种规格的份数；组合必须符合驱动支持的放置位置，不支持任意输入显存大小。</p><p class="form-error"></p><button class="primary" type="submit">检查并预览方案</button></form>`);
- const form=$('#mig-layout-form');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const profiles=[];for(const p of card.profiles||[]){const count=Number($('[name="profile-'+p.id+'"]',form).value);if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('分区数量无效');for(let i=0;i<count;i++)profiles.push(p.id)}if(!profiles.length)throw Error('请至少选择一个 MIG 分区');await previewMig(uuid,'partition',profiles)})};
+ openModal('切割 / 重建 MIG',`<form id="mig-layout-form"><p class="serial">${esc(uuid)}</p><div class="notice warning">该卡原有分区将全部销毁后重建。请先停止相关任务及 GPU 管理器。不能跨卡合并显存。</div>${migQuantityFields(card,'profile-')}<p class="form-error"></p><button class="primary" type="submit">检查并预览方案</button></form>`);
+ const form=$('#mig-layout-form');wireMigQuantity(form,card,'profile-');form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{const profiles=[];for(const p of card.profiles||[]){const count=Number($('[name="profile-'+p.id+'"]',form).value);if(!Number.isInteger(count)||count<0||count>p.max_instances)throw Error('分区数量无效');for(let i=0;i<count;i++)profiles.push(p.id)}if(!profiles.length)throw Error('请至少选择一个 MIG 分区');await previewMig(uuid,'partition',profiles)})};
 }
 async function previewMig(uuid,mode,profiles){
  const plan=await post('/api/mig/plans',{gpu_uuid:uuid,mode,profiles});

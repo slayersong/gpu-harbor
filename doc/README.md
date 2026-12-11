@@ -1,5 +1,7 @@
 # GPU Harbor 功能文档
 
+- [MIG按驱动能力选择创建数量](mig-quantity-selector.md)
+
 - [暂停释放GPU、实际显存与资源配额说明](resource-allocation.md)
 
 - [多节点、Docker NIM 接入与同模型多副本资源池](multi-node-model-pool.md)

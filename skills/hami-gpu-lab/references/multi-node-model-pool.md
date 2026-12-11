@@ -21,3 +21,9 @@ v0.4通过Fleet连接节点，普通用户node_worker经本地子进程或SSH标
 ## 简化确认交互（2026-12-11）
 
 按用户要求，单独暂停/启动NIM改为纯消息框，显示节点和容器，仅取消/确认按钮，不再输入确认文字或勾选字段。GPU批量变更和副本分配最终确认也改为展示影响后点击确认；资源选择步骤仍保留。后台继续使用会话绑定、120秒预览、目标校验、停止影响标志与一次执行限制。只修改前端交互，不实际暂停Gemma。
+
+## MIG数量下拉（v0.4.2，2026-12-11）
+
+批量和旧单卡入口用驱动profiles.max_instances生成0..上限的份数选项，显示单份GiB/最大份数/总实例摘要；不可手填显存或数量。上限取nvidia-smi mig -lgip的Total，非当前Free；-lgipp的starts/size用于混合规格放置检查与选项禁用，后台仍重新校验。当前horde标准计算1g.16gb最多2份、2g.32gb最多1份；不写死到其他GPU。合并/释放隐藏份数且不提交profiles。无可用规格不能预览切割。
+
+76项Python测试和隔离Chrome多卡2/7份、布局互斥、提交参数、旧单卡入口通过；管理API全部模拟，未启停真实NIM或执行MIG。新测试tests/browser_mig_selection.cjs可复用；详见doc/mig-quantity-selector.md。只更新交互，普通worker和root策略不用改。
