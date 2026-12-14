@@ -24,8 +24,8 @@ def verify_password(password, encoded):
 
 
 def validate_new_password(password):
-    if not 12 <= len(password) <= 128:
-        raise ValueError('新密码长度须为 12～128 个字符')
+    if not 6 <= len(password) <= 128:
+        raise ValueError('新密码长度须为 6～128 个字符')
     if password.strip() != password or password.casefold() == 'admin':
         raise ValueError('新密码不能是 admin，首尾不能有空白')
 

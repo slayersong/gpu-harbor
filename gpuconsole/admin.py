@@ -26,7 +26,7 @@ def main():
             settings = dict(db.execute('SELECT name,value FROM settings'))
             if not {'password_hash', 'auth_version', 'must_change_password'} <= settings.keys():
                 parser.error('请先升级并启动一次新版后台，完成数据库迁移')
-        password = getpass.getpass('请输入新管理员密码（12～128字符）：')
+        password = getpass.getpass('请输入新管理员密码（6～128字符）：')
         validate_new_password(password)
         if password != getpass.getpass('请再次确认新密码：'):
             raise ValueError('两次密码不一致，未作更改')

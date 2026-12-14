@@ -234,7 +234,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',e=>{const b=e.target.closest('[data-node-filter]');if(b){selectedFleetNode=b.dataset.nodeFilter;location.hash='resources';if(data)render()}});
 function passwordForm(){
- return `<form class="password-form"><label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="256" required></label><label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><p class="inline-note">12～128 个字符，不能与当前密码相同，首尾不能有空白。修改后所有管理会话退出，模型和 ComfyUI API Key 保留。</p><p class="form-error" role="alert"></p><button class="primary" type="submit">修改密码并重新登录</button></form>`;
+ return `<form class="password-form"><label>当前密码<input name="current_password" type="password" autocomplete="current-password" maxlength="256" required></label><label>新密码<input name="new_password" type="password" autocomplete="new-password" minlength="6" maxlength="128" required></label><label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="6" maxlength="128" required></label><p class="inline-note">6～128 个字符，不能与当前密码相同，首尾不能有空白。修改后所有管理会话退出，模型和 ComfyUI API Key 保留。</p><p class="form-error" role="alert"></p><button class="primary" type="submit">修改密码并重新登录</button></form>`;
 }
 function wirePasswordForm(root){
  const form=$('.password-form',root);

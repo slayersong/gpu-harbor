@@ -39,13 +39,14 @@ def test_bootstrap_requires_change_and_backend_enforces_it(tmp_path):
         assert app.state.store.setting('must_change_password') == '1'
         assert change(c, {}).status_code == 403
         assert change(c, {**headers, 'Origin': 'http://evil.example'}).status_code == 403
-        assert change(c, headers).status_code == 200
+        assert change(c, headers, new='Abc12').status_code == 422
+        assert change(c, headers, new='Abc123').status_code == 200
         assert c.get('/api/session').status_code == 401
         assert c.post('/api/login', json={'username': 'admin', 'password': 'admin'}, headers={'X-Harbor-Client': 'console'}).status_code == 401
-        _, body = login(c, 'A long unique password!')
+        _, body = login(c, 'Abc123')
         assert body['must_change_password'] is False
         assert c.get('/api/overview').status_code == 200
-        assert app.state.store.setting('password_hash') != 'A long unique password!'
+        assert app.state.store.setting('password_hash') != 'Abc123'
 
 
 def test_change_revokes_all_sessions_preserves_keys_and_removes_old_file(tmp_path):
@@ -126,7 +127,7 @@ def test_cli_real_terminal_reset_preserves_inflight_calls(tmp_path):
     p = subprocess.Popen([sys.executable, '-m', 'gpuconsole.admin', '--data-dir', str(tmp_path), 'reset-admin-password'], stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
     os.close(slave)
     output = b''
-    answers = [b'Recovered unique password!\n', b'Recovered unique password!\n']
+    answers = [b'Cli456\n', b'Cli456\n']
     deadline = time.time() + 15
     try:
         while time.time() < deadline:
@@ -142,8 +143,8 @@ def test_cli_real_terminal_reset_preserves_inflight_calls(tmp_path):
                 break
         p.wait(timeout=3)
         assert p.returncode == 0, output.decode(errors='replace')
-        assert b'Recovered unique password!' not in output
-        assert store.login_session('admin', 'Recovered unique password!') is not None
+        assert b'Cli456' not in output
+        assert store.login_session('admin', 'Cli456') is not None
         assert store.rows("SELECT finished FROM calls WHERE id='ongoing'")[0]['finished'] is None
         from gpuconsole.store import digest
         assert not store.rows('SELECT * FROM sessions WHERE token=?', (digest(raw),))
