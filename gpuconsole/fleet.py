@@ -120,7 +120,7 @@ class Fleet:
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL, limit=2 * 1024 * 1024)
 
-    async def call(self, node_id, request, timeout=300):
+    async def call(self, node_id, request):
         try:
             p = await self.spawn(node_id)
         except OSError:
@@ -139,7 +139,7 @@ class Fleet:
                     chunks.append(chunk)
                 await p.wait()
                 return b''.join(chunks)
-            output = await asyncio.wait_for(exchange(), timeout)
+            output = await asyncio.wait_for(exchange(), 300)
             result = json.loads(output)
             if result.get('error') and 'ok' not in result:
                 raise ValueError(result['error'])
@@ -168,7 +168,7 @@ class Fleet:
                     base = {'id': n['id'], 'name': n.get('name', n['id']), 'transport': n['transport']}
                     try:
                         result = await self.call(n['id'], {'op': 'snapshot'})
-                        fields = ['gpus', 'resources', 'services', 'templates', 'host_memory_total', 'host_memory_available', 'mig_available', 'sampled_at', 'cnd_available']
+                        fields = ['gpus', 'resources', 'services', 'templates', 'host_memory_total', 'host_memory_available', 'mig_available', 'sampled_at']
                         return {**{k: v for k, v in result.items() if k in fields}, **base, 'online': True, 'error': None}
                     except Exception:
                         old = next((x for x in (self.cached or {}).get('nodes', []) if x['id'] == n['id']), {})

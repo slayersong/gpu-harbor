@@ -14,7 +14,6 @@ import re
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -323,8 +322,7 @@ def snapshot():
     mem = dict(re.findall(r'^(MemTotal|MemAvailable):\s+(\d+)', Path('/proc/meminfo').read_text(), re.M))
     return {'gpus': cards, 'resources': resources, 'services': services, 'templates': templates,
             'host_memory_total': int(mem['MemTotal']) * 1024, 'host_memory_available': int(mem['MemAvailable']) * 1024,
-            'mig_available': mig_available, 'sampled_at': time.time(),
-            'cnd_available': cfg.get('allow_cnd_deploy') is True and os.access(NIM_CLI, os.X_OK)}
+            'mig_available': mig_available, 'sampled_at': time.time()}
 
 
 def lifecycle_plan(request):
@@ -567,179 +565,6 @@ def replica_apply(request):
         return {'ok': False, 'service_id': sid, 'container': name, 'error': '副本已创建但启动/端口发现失败；保留容器供检查'}
 
 
-# Fixed catalog sources. Only images returned by the selected source are accepted.
-CND_HOSTS = {
-    'lichan': {'io.chancloud.com'},
-    'tgcr': {'tgcr.turing-agi.com', 'tgcr-gz.turing-agi.com'},
-    'turingcm': {'resource.turingcm.com'},
-}
-NIM_CLI = '/usr/local/bin/nim'
-CND_IMAGE = re.compile(r'[a-z0-9.-]+/(?:[a-z0-9_.-]+/)*[a-z0-9_.-]+:[a-zA-Z0-9_.-]{1,128}')
-CND_MODEL = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._/-]{0,159}')
-
-
-def cnd_source(request):
-    if config().get('allow_cnd_deploy') is not True:
-        error('该节点尚未开启国内 NIM 部署')
-    source = request.get('source')
-    if not isinstance(source, str) or source not in CND_HOSTS:
-        error('不支持的国内镜像源')
-    if not os.access(NIM_CLI, os.X_OK):
-        error('节点未安装 NIM CLI')
-    return source
-
-
-def cnd_catalog(request):
-    source = cnd_source(request)
-    query = request.get('query', '')
-    if not isinstance(query, str) or len(query) > 120 or query.startswith('-') or any(ord(c) < 32 for c in query):
-        error('搜索关键词格式无效')
-    args = [NIM_CLI, 'search', '--registry', source, '--json']
-    if request.get('include_other_regions') is True:
-        args.append('--all-region')
-    try:
-        proc = subprocess.run([*args, '--', query], text=True, capture_output=True, timeout=35, stdin=subprocess.DEVNULL)
-        rows = json.loads(proc.stdout) if not proc.returncode else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        rows = None
-    if not isinstance(rows, list):
-        error('镜像源目录暂不可用，请重试或切换镜像源')
-    matches = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        model, image = row.get('model_name'), row.get('image_ref')
-        if (not isinstance(model, str) or not CND_MODEL.fullmatch(model)
-                or not isinstance(image, str) or not CND_IMAGE.fullmatch(image)
-                or image.split('/', 1)[0] not in CND_HOSTS[source]
-                or row.get('builder') != 'nvidia'):
-            continue
-        matches.append({'model': model, 'image': image, 'region': str(row.get('region') or '')[:32],
-                        'description': str(row.get('description') or '')[:360],
-                        'two_node': row.get('two_node_spark') is True})
-    return {'models': matches[:200], 'truncated': len(matches) > 200}
-
-
-def cnd_selection(request):
-    catalog = cnd_catalog({**request, 'query': request.get('model')})
-    match = next((r for r in catalog['models'] if r['model'] == request.get('model') and r['image'] == request.get('image')), None)
-    if not match or match['two_node']:
-        error('镜像已不在所选目录，或要求双节点，请重新搜索')
-    return match
-
-
-def cnd_resource(request):
-    resource_id = request.get('resource_id', '')
-    alias = request.get('alias', '')
-    if not isinstance(resource_id, str) or not RESOURCE.fullmatch(resource_id):
-        error('GPU/MIG资源ID无效')
-    if not isinstance(alias, str) or not IDENTIFIER.fullmatch(alias):
-        error('模型别名须以小写字母开头，最多48字符，可含数字和连字符')
-    snap = snapshot()
-    resource = next((r for r in snap['resources'] if r['id'] == resource_id), None)
-    if not resource or not resource.get('memory_mib'):
-        error('目标GPU/MIG资源不可用')
-    parent = next(g for g in snap['gpus'] if g['uuid'] == resource['gpu_uuid'])
-    if parent['mode'] != parent['pending_mode']:
-        error('目标GPU有待生效的MIG变更')
-    reason = allocation_error(resource, snap['services'])
-    if reason:
-        error(reason)
-    if any(s.get('alias') == alias for s in snap['services']):
-        error('模型别名已存在，请选择其他别名')
-    return resource
-
-
-def cnd_docker(*args, timeout):
-    try:
-        result = subprocess.run(['/usr/bin/docker', *args], capture_output=True, text=True,
-                                timeout=timeout, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        error('镜像仓库操作超时，请核对节点网络和镜像状态')
-    if result.returncode:
-        err = (result.stderr + result.stdout).lower()
-        if '451' in err or 'cnd required' in err:
-            error('此镜像标签受到分发区域限制，请选择中国区可用标签')
-        if any(x in err for x in ('unauthorized', 'authentication required', 'no basic auth', 'access denied', 'denied:')):
-            error('镜像访问被拒绝。请在目标节点确认仓库凭据、模型权限和镜像标签')
-        if 'manifest unknown' in err or 'no such manifest' in err:
-            error('镜像标签不可用，也可能被仓库隐藏，请检查目录或账号权限')
-        error('镜像拉取失败，请检查节点网络、平台架构和 Docker 磁盘')
-    return result.stdout
-
-
-def cnd_access(request):
-    image = cnd_selection(request)['image']
-    with tempfile.TemporaryDirectory(prefix='harbor-anon-') as directory:
-        (Path(directory) / 'config.json').write_text('{"auths": {"unused.invalid": {}}}')
-        try:
-            result = subprocess.run(['/usr/bin/docker', '--config', directory, 'manifest', 'inspect', image],
-                                    capture_output=True, text=True, timeout=18, stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired):
-            return {'status': 'unreachable'}
-    if result.returncode == 0:
-        return {'status': 'public'}
-    message = (result.stderr + result.stdout).lower()
-    if '451' in message or 'cnd required' in message:
-        return {'status': 'region'}
-    if any(x in message for x in ('unauthorized', 'authentication required', 'no basic auth', 'access denied', 'denied:')):
-        return {'status': 'denied'}
-    if 'manifest unknown' in message or 'no such manifest' in message:
-        return {'status': 'missing'}
-    return {'status': 'unreachable'}
-
-
-def cnd_pull(request):
-    selection = cnd_selection(request)
-    cnd_resource(request)
-    image = selection['image']
-    cnd_docker('pull', image, timeout=3000)
-    image_id = command('/usr/bin/docker', 'image', 'inspect', '--format', '{{.Id}}', image).strip()
-    if not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id):
-        error('无法锚定已下载镜像的本地 ID')
-    return {'image_id': image_id}
-
-
-def cnd_start(request):
-    source = cnd_source(request)
-    image = request.get('image', '')
-    model = request.get('model', '')
-    image_id = request.get('image_id', '')
-    if (not isinstance(image, str) or not CND_IMAGE.fullmatch(image) or image.split('/', 1)[0] not in CND_HOSTS[source]
-            or not isinstance(model, str) or not CND_MODEL.fullmatch(model)
-            or not isinstance(image_id, str) or not re.fullmatch(r'sha256:[0-9a-f]{64}', image_id)):
-        error('国内 NIM 镜像记录无效')
-    resource = cnd_resource(request)
-    metadata = json.loads(command('/usr/bin/docker', 'image', 'inspect', image_id))[0]
-    if image not in (metadata.get('RepoTags') or []):
-        error('镜像标签在下载后已变化，请重新部署')
-    sid = 'cnd-' + os.urandom(8).hex()
-    name = 'gpu-harbor-' + sid
-    port = '8000/tcp'
-    payload = {'Image': image_id, 'ExposedPorts': {port: {}},
-               'Env': ['NIM_SERVER_PORT=8000', 'NIM_CACHE_PATH=/opt/nim/.cache'],
-               'Labels': {'gpu-harbor.nim-source': source, 'gpu-harbor.nim-image': image},
-               'HostConfig': {'DeviceRequests': [{'Driver': 'nvidia', 'DeviceIDs': [resource['id']], 'Capabilities': [['gpu']]}],
-                              'PortBindings': {port: [{'HostIp': '127.0.0.1', 'HostPort': ''}]},
-                              'Mounts': [{'Type': 'volume', 'Source': name + '-cache', 'Target': '/opt/nim/.cache'}]}}
-    created = docker_api('/containers/create?name=' + name, payload)
-    entries = state()
-    entries[sid] = {'name': model, 'served_name': model, 'alias': request['alias'], 'container': name,
-                    'container_port': 8000, 'allow_start': True, 'allow_stop': True,
-                    'created_by_harbor': True, 'discover_served_name': True}
-    try:
-        save_state(entries)
-    except OSError:
-        # Keep a labeled, stopped container for diagnosis without allocating GPU.
-        return {'ok': False, 'container': name, 'error': '容器已创建但登记失败，请核查节点状态'}
-    try:
-        docker_api('/containers/' + created['Id'] + '/start', {})
-        return {'ok': True, 'service_id': sid, 'container': name}
-    except Exception:
-        return {'ok': False, 'service_id': sid, 'container': name,
-                'error': 'NIM 已登记但容器启动失败，可到模型列表查看容器并在节点检查日志'}
-
-
 def discover_served_name(item):
     with model_request(item, '/v1/models') as response:
         rows = json.loads(response.read(1024 * 1024)).get('data', [])
@@ -789,9 +614,8 @@ def main():
     if op == 'proxy':
         proxy(request); return
     readonly = {'snapshot': lambda: snapshot(), 'lifecycle_plan': lambda: lifecycle_plan(request),
-                'batch_plan': lambda: batch_plan(request), 'replica_plan': lambda: replica_plan(request),
-                'cnd_catalog': lambda: cnd_catalog(request), 'cnd_access': lambda: cnd_access(request), 'cnd_pull': lambda: cnd_pull(request)}
-    mutations = {'lifecycle_apply': lambda: lifecycle_apply(request), 'batch_apply': lambda: batch_apply(request), 'replica_apply': lambda: replica_apply(request), 'cnd_start': lambda: cnd_start(request)}
+                'batch_plan': lambda: batch_plan(request), 'replica_plan': lambda: replica_plan(request)}
+    mutations = {'lifecycle_apply': lambda: lifecycle_apply(request), 'batch_apply': lambda: batch_apply(request), 'replica_apply': lambda: replica_apply(request)}
     if op in readonly:
         result = readonly[op]()
     elif op in mutations:

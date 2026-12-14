@@ -11,10 +11,6 @@ description: 通过SSH维护Ubuntu多GPU节点、HAMi/K8s、Docker NIM接入、�
 
 暂停后配额释放、启动冲突或实际显存/绑定显示，先读 [references/resource-allocation.md](references/resource-allocation.md)。不再把已停止容器的GPU绑定当作占有资源。
 
-## 国内镜像源部署 NIM
-
-维护丽蟾云、Turing GPU Cloud、图灵模镜的搜索、认证或首次部署，读 [references/nim-china-deployment.md](references/nim-china-deployment.md)。
-
 ## 多节点与模型副本（v0.4优先）
 
 MIG权限、当前布局与目标方案先读下述参考的“当前MIG授权与布局选择（v0.4.3优先）”。产品文档使用本地/guide/入口，不展示用户仓库链接。

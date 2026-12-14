@@ -33,130 +33,10 @@ function resources(){
 }
 function models(){
  const pools=fleetState.models||[];
- return heading('MODEL REPLICAS','模型与资源分配','同一模型可以有多个NIM副本，每个副本绑定一个整卡或MIG资源，并共用模型别名和API授权。','<button class="primary" data-action="cnd-deploy">从国内镜像源部署NIM</button><button class="secondary" data-action="fleet-replicas">部署已有模型副本</button>')+
+ return heading('MODEL REPLICAS','模型与资源分配','同一模型可以有多个NIM副本，每个副本绑定一个整卡或MIG资源，并共用模型别名和API授权。','<button class="primary" data-action="fleet-replicas">部署已有模型副本</button>')+
  (pools.length?pools.map(m=>panel(m.name,m.id,`<div class="node-summary"><p>客户端 Model：<code>${esc(m.served_name)}</code> · ${m.replicas.filter(r=>r.state==='ready').length} / ${m.replicas.length} 副本就绪</p>${m.error?'<p class="danger-text">'+esc(m.error)+'</p>':''}<button class="secondary" data-action="fleet-replicas" data-id="${esc(m.name)}">增加副本并选择 GPU / MIG</button></div><div class="table-scroll"><table><thead><tr><th>服务器 / 容器</th><th>保留的设备绑定</th><th>资源配额</th><th>模型状态</th><th>操作</th></tr></thead><tbody>${m.replicas.map(r=>`<tr><td>${esc(nodeById(r.node_id)?.name||r.node_id)}<small>${esc(r.container)}</small></td><td class="serial">${r.gpu_refs.map(esc).join('<br>')||'未识别设备约束'}</td><td>${allocationBadge(r.allocation_state||(r.running?'allocated':'released'))}${!r.running&&r.start_block_reason?'<small class="danger-text">'+esc(r.start_block_reason)+'</small>':''}</td><td>${pill(r)}</td><td><button class="text-button" data-action="fleet-service" data-node="${esc(r.node_id)}" data-id="${esc(r.id)}" data-operation="${r.running?'stop':'start'}" ${!nodeById(r.node_id)?.online||!(r.running?r.allow_stop:r.allow_start)||(!r.running&&r.can_start===false)?'disabled':''}>${r.running?'暂停服务':'启动服务'}</button></td></tr>`).join('')}</tbody></table></div>`)).join(''):empty('尚未接入 Docker NIM','先登记现有NIM容器和模型别名，再为同一模型增加副本。'))+
  '<div class="notice">新增副本会使用目标节点已有的NIM模板、镜像与模型挂载，不自动跨节点下载镜像/复制权重。显存、主机内存或模板不匹配时会拒绝。服务“已启动”不代表模型已就绪。</div>'+
  '<button class="text-button" data-action="fleet-guide">接入已有 Docker NIM 的方法</button>';
-}
-const cndSources={lichan:'丽蟾云',tgcr:'Turing GPU Cloud',turingcm:'图灵模镜'};
-function cndDeployDialog(){
- const eligible=fleetState.nodes.filter(n=>n.online&&n.cnd_available);
- const nodeOptions=eligible.map(n=>`<option value="${esc(n.id)}">${esc(n.name)}</option>`).join('');
- openModal('从国内镜像源部署NIM',`<p><a href="/guide/nim-china-deployment" target="_blank" rel="noopener">部署与仓库认证说明 ↗</a></p>
-  ${eligible.length?`<form id="cnd-search">
-   <label>部署节点<select name="node_id">${nodeOptions}</select></label>
-   <label>镜像源<select name="source">${Object.entries(cndSources).map(([id,name])=>`<option value="${id}">${name}${id==='turingcm'?'（需登录）':''}</option>`).join('')}</select></label>
-   <details id="cnd-registry-auth" class="notice" hidden>
-    <summary>查看节点登录命令</summary>
-    <p>用部署用户 SSH 登录 <strong id="cnd-login-node"></strong>，执行下面的命令，输入图灵模镜的仓库凭据。</p>
-    <input id="cnd-login-command" aria-label="Docker 登录命令" readonly value="docker login resource.turingcm.com">
-    <button class="secondary" type="button" id="cnd-copy-login">复制命令</button>
-    <span id="cnd-copy-status" role="status"></span>
-   </details>
-   <label>搜索模型<input name="query" maxlength="120" placeholder="例如 Qwen、Gemma"></label>
-   <label class="checkbox"><input type="checkbox" name="include_other_regions">同时查看全球标签（可能受分发限制）</label>
-   <p class="form-error" role="alert"></p><button class="secondary" type="submit">搜索模型</button></form>
-   <div id="cnd-results"></div>`:'<p class="notice">当前没有开启国内 NIM 部署的在线节点。</p>'}
-  <h3>最近部署任务</h3><div id="cnd-jobs" aria-live="polite">读取中…</div>`);
- const root=$('#cnd-jobs');
- const statuses={pulling:'下载中',starting:'启动中',started:'已登记',failed:'失败',interrupted:'已中断'};
- async function poll(){
-  try{
-   const {jobs}=await api('/api/fleet/cnd/jobs');
-   if(!root.isConnected)return;
-   root.innerHTML=jobs.length?jobs.map(j=>`<p><strong>${esc(j.alias)}</strong> · ${esc(cndSources[j.source])} · ${esc(statuses[j.status]||j.status)}<br>${esc(j.detail)}${j.container?'<br><code>'+esc(j.container)+'</code>':''}</p>`).join(''):'<p>暂无部署任务。</p>';
-   if(jobs.some(j=>j.status==='started'))await refresh();
-  }catch(error){if(root.isConnected)root.textContent=error.message}
-  if(root.isConnected)setTimeout(poll,3000);
- }
- poll();
- const form=$('#cnd-search');
- if(!form)return;
- const results=$('#cnd-results');
- const source=$('[name=source]',form);
- const registryAuth=$('#cnd-registry-auth',form);
- const nodeSelect=$('[name=node_id]',form);
- const loginCommand=$('#cnd-login-command',form);
- const copyStatus=$('#cnd-copy-status',form);
- function updateRegistryLogin(){
-  registryAuth.hidden=source.value!=='turingcm';
-  if(registryAuth.hidden)registryAuth.open=false;
-  $('#cnd-login-node',form).textContent=nodeSelect.selectedOptions[0]?.textContent||nodeSelect.value;
-  copyStatus.textContent='';
- }
- source.addEventListener('change',updateRegistryLogin);
- nodeSelect.addEventListener('change',updateRegistryLogin);
- updateRegistryLogin();
- $('#cnd-copy-login',form).onclick=async()=>{
-  try{
-   await navigator.clipboard.writeText(loginCommand.value);
-   copyStatus.textContent='已复制';
-  }catch{
-   loginCommand.focus();
-   loginCommand.select();
-   copyStatus.textContent='已选中命令，请按 Ctrl+C 复制';
-  }
- };
- let revision=0;
- form.addEventListener('input',()=>{revision++;results.replaceChildren();$('.form-error',form).textContent=''});
- form.onsubmit=e=>{
-  e.preventDefault();
-  const requestRevision=++revision;
-  const params=Object.fromEntries(new FormData(form));
-  params.include_other_regions=!!params.include_other_regions;
-  results.replaceChildren();$('.form-error',form).textContent='';
-  busy($('[type=submit]',form),async()=>{
-   const result=await post('/api/fleet/cnd/search',params);
-   if(!form.isConnected||revision!==requestRevision)return;
-   renderCndResults(results,params,result);
-  });
- };
-}
-function renderCndResults(root,params,result){
- const {models,truncated}=result;
- if(!models.length){root.innerHTML='<p class="notice">该镜像源没有返回匹配结果。可修改关键词、切换镜像源或查询全球标签。</p>';return}
- const node=nodeById(params.node_id);
- const free=(node?.resources||[]).filter(r=>availableResource(r)&&r.memory_mib);
- root.innerHTML=`<form id="cnd-deploy-form"><label>模型<select name="model" required>
-  <option value="">请选择模型</option>${models.map((m,i)=>`<option value="${i}" ${m.two_node?'disabled':''}>${esc(m.model)} · ${esc(m.region||'区域未标注')}${m.two_node?'（需双节点）':''}</option>`).join('')}</select></label>
-  ${truncated?'<p>请缩小关键词以查找其他模型。</p>':''}
-  <p id="cnd-image" class="serial"></p><button class="secondary" type="button" id="cnd-check" disabled>检查匿名访问</button><p id="cnd-access" role="status"></p>
-  <label>GPU / MIG<select name="resource_id" required><option value="">请选择设备</option>${free.map(r=>`<option value="${esc(r.id)}">${esc(node.gpus.find(g=>g.uuid===r.gpu_uuid)?.name||r.gpu_uuid)} / ${esc(r.profile||'整卡')} · ${num(r.memory_mib/1024,2)} GiB</option>`).join('')}</select></label>
-  ${free.length?'':'<p class="notice">该节点当前没有可分配资源。</p>'}
-  <label>模型别名<input name="alias" required maxlength="48" pattern="[a-z](?:[a-z0-9]|-){0,47}" placeholder="供 ComfyUI 调用"></label>
-  <p class="inline-note">目录未提供统一的显存或 MIG 兼容数据，是否可用取决于镜像内的推理配置。镜像访问受限时，请查看上方本地认证说明。</p>
-  <p class="form-error" role="alert"></p><button class="primary" type="submit" ${free.length?'':'disabled'}>下载并部署</button></form>`;
- const form=$('#cnd-deploy-form',root),select=$('[name=model]',form),alias=$('[name=alias]',form),check=$('#cnd-check',form),status=$('#cnd-access',form);
- select.onchange=()=>{
-  const model=select.value===''?null:models[Number(select.value)];
-  $('#cnd-image',root).textContent=model?.image||'';
-  check.disabled=!model;status.textContent='';
-  alias.value=model?('nim-'+model.model.toLowerCase().replace(/[^a-z0-9]+/g,'-')).slice(0,48).replace(/-+$/,''):'';
- };
- check.onclick=async()=>{
-  const selection=select.value,model=models[Number(selection)];
-  check.disabled=true;status.textContent='正在查询镜像标签…';
-  const messages={public:'可匿名读取镜像清单。下载和启动仍以部署结果为准。',
-   denied:'匿名访问被拒绝。请核对账号权限和标签。',
-   region:'仓库返回分发区域限制。',
-   missing:'未找到镜像标签。仓库也可能对匿名用户隐藏了标签。',
-   unreachable:'仓库网络不可达或无有效响应，暂无法判断认证要求。'};
-  try{
-   const result=await post('/api/fleet/cnd/access',{...params,model:model.model,image:model.image});
-   if(select.value===selection)status.textContent=messages[result.status]||messages.unreachable;
-  }catch(error){if(select.value===selection)status.textContent=error.message}
-  finally{if(select.value===selection)check.disabled=false}
- };
- form.onsubmit=e=>{
-  e.preventDefault();
-  const fields=Object.fromEntries(new FormData(form));
-  const model=fields.model===''?null:models[Number(fields.model)];
-  if(!model||model.two_node)return;
-  busy($('[type=submit]',form),async()=>{
-   await post('/api/fleet/cnd/jobs',{...params,alias:fields.alias,resource_id:fields.resource_id,model:model.model,image:model.image});
-   if(form.isConnected)root.innerHTML='<p class="notice">部署已提交，进度见下方任务列表。</p>';
-  });
- };
 }
 function fleetGuide(){
  openModal('接入服务器与现有 Docker NIM',`<p>每个节点安装普通用户worker，登记允许管理的容器、模型别名和可创建副本的模板。后台通过专用SSH身份连接远端；私钥和上游Key不会发送到浏览器。</p><p>无需把现有Docker NIM迁入K8s。MIG硬件操作仍由节点本机受保护的组件执行；模板创建、容器启停分别由节点策略授权。</p><p><a href="/guide/multi-node-model-pool" target="_blank" rel="noopener">打开完整节点接入、模板与权限说明 ↗</a></p>`);
@@ -454,7 +334,6 @@ document.addEventListener('click',async e=>{
   else if(action==='fleet-replicas')replicaDialog(id);
   else if(action==='fleet-service')await previewFleet({kind:'lifecycle',node_id:b.dataset.node,service_id:id,action:b.dataset.operation});
   else if(action==='fleet-guide')fleetGuide();
-  else if(action==='cnd-deploy')cndDeployDialog();
   else if(action==='gpu-role')gpuRoleDialog(id);
   else if(action==='mig-partition')migLayoutDialog(id);
   else if(action==='mig-clear'||action==='mig-full')await previewMig(id,action==='mig-clear'?'clear':'full',[]);

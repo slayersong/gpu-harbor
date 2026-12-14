@@ -172,3 +172,5 @@ GPU资源页多选卡 → 批量MIG操作 → 为每张卡选择切割/重建、
 - [Docker Container Create API](https://docs.docker.com/reference/api/engine/version/v1.57/operations/ContainerCreate/)
 - [NIM Profile 选择](https://docs.nvidia.com/nim/large-language-models/deployment/model-profiles-and-selection/)
 - [NVIDIA MIG 入门](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/latest/getting-started-with-mig.html)
+
+在「模型与副本」点击「部署已有模型副本」。可选模型来自节点上已登记的模板，部署时复用该节点的本地镜像和容器配置。
