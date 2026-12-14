@@ -45,7 +45,8 @@ function cndDeployDialog(){
  openModal('从国内镜像源部署NIM',`<p><a href="/guide/nim-china-deployment" target="_blank" rel="noopener">部署与仓库认证说明 ↗</a></p>
   ${eligible.length?`<form id="cnd-search">
    <label>部署节点<select name="node_id">${nodeOptions}</select></label>
-   <label>镜像源<select name="source">${Object.entries(cndSources).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
+   <label>镜像源<select name="source">${Object.entries(cndSources).map(([id,name])=>`<option value="${id}">${name}${id==='turingcm'?'（需登录）':''}</option>`).join('')}</select></label>
+   <p id="cnd-registry-auth" class="notice" hidden>部署图灵模镜的模型前，请在选中的节点以运行 GPU Harbor 节点 worker 的用户执行 <code>docker login resource.turingcm.com</code>，使用分发商提供的仓库凭据。</p>
    <label>搜索模型<input name="query" maxlength="120" placeholder="例如 Qwen、Gemma"></label>
    <label class="checkbox"><input type="checkbox" name="include_other_regions">同时查看全球标签（可能受分发限制）</label>
    <p class="form-error" role="alert"></p><button class="secondary" type="submit">搜索模型</button></form>
@@ -66,6 +67,9 @@ function cndDeployDialog(){
  const form=$('#cnd-search');
  if(!form)return;
  const results=$('#cnd-results');
+ const source=$('[name=source]',form);
+ const registryAuth=$('#cnd-registry-auth',form);
+ source.addEventListener('change',()=>{registryAuth.hidden=source.value!=='turingcm'});
  let revision=0;
  form.addEventListener('input',()=>{revision++;results.replaceChildren();$('.form-error',form).textContent=''});
  form.onsubmit=e=>{

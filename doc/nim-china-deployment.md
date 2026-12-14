@@ -22,7 +22,13 @@ nim search qwen --registry lichan --json
 
 - 丽蟾云（lichan）。已安装 CLI 将 cnd 描述为公开项目，认证可选。本节点本次查询返回空目录（含全球和其他构建方），可切换其他源。
 - Turing GPU Cloud（tgcr）。CLI 标注认证可选。本节点确认公开标签 tgcr-gz.turing-agi.com/public/qwen/qwen3.5-35b-a3b:latest 可匿名读取 manifest。
-- 图灵模镜（turingcm）。已安装 CLI 标注匿名范围为 DGX Spark，登录后可访问更广目录。可搜到全球标签 resource.turingcm.com/google/gemma-4-26b-a4b:latest。本节点匿名探测超时，另一台机器此前报 no basic auth credentials，应向供应商核实该标签和账号权限。搜索可见不能确认匿名拉取。
+- 图灵模镜（turingcm）。在本项目的普通 GPU 服务器上，先登录再部署。使用运行节点 worker 的用户，在选中的服务器上执行下面的登录命令，输入图灵模镜分发商提供的仓库用户名和访问凭据。已安装 CLI 标注部分 DGX Spark 镜像有匿名通道。全球标签 resource.turingcm.com/google/gemma-4-26b-a4b:latest 出现在目录中，部署前需确认账号对该标签有访问权限。
 - NGC。公开标签与非公开标签分开。非公开 NIM 需要有权限的 NGC API Key。本节点匿名读到原 Gemma 4 26B 的 2.1.6 标签清单；另一台机器此前收到 451（CND Required），认证不能替代区域许可。国内部署入口不查询或回退到 NGC。
+
+```bash
+docker login resource.turingcm.com
+```
+
+登录后回到页面提交部署。节点 Docker 会使用该用户的凭据。页面的匿名检查使用独立凭据目录，因此结果仍反映匿名权限。
 
 以上现场结果采自 2026-12-14，运行时以所选标签的探测和部署结果为准。
