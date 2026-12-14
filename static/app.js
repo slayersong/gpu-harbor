@@ -11,7 +11,7 @@ function overview(){
  const summaries=[['在线服务器',online.length+'/'+fleetState.nodes.length],['物理 GPU',cards.length],['已就绪副本',pools.reduce((s,m)=>s+m.replicas.filter(r=>r.state==='ready').length,0)],['今日调用',data.stats.total]];
  return heading('FLEET OVERVIEW','多节点算力总览','汇总已连接节点的实时资源，以及统一网关的用户调用。','<button class="secondary" data-action="refresh">刷新状态</button>')+
  '<div class="stats-grid">'+summaries.map(x=>'<div class="stat"><div class="stat-label">'+x[0]+'</div><div class="stat-value">'+esc(x[1])+'</div></div>').join('')+'</div>'+
- panel('资源池','GPU',`<div class="node-summary"><p>在线节点显存已用 ${num(used/1024,2)} / ${num(total/1024,1)} GiB · ${online.flatMap(n=>n.gpus.flatMap(g=>g.migs||[])).length} 个 MIG 实例</p><p>模型副本可分布在不同显卡和节点；一次推理由一个副本处理，不跨卡合并显存。</p><a class="text-button" href="#resources">查看资源与批量 MIG 操作 ↗</a></div>`)+
+ panel('资源池','GPU',`<div class="node-summary"><p>显存已用 ${num(used/1024,2)} / ${num(total/1024,1)} GiB · MIG 分区 ${online.flatMap(n=>n.gpus.flatMap(g=>g.migs||[])).length} 个</p><p>每次请求由一个模型副本处理，只用分给它的显存。</p><a class="text-button" href="#resources">查看资源与批量 MIG 操作 ↗</a></div>`)+
  panel('服务器状态','NODES','<div class="node-summary">'+fleetState.nodes.map(n=>'<p>'+esc(n.name)+' · '+(n.online?'在线':'离线（最后已知状态）')+' · '+n.gpus.length+' 张 GPU</p>').join('')+'</div>');
 }
 const allocationNames={allocated:'运行中已分配',released:'已释放配额',blocked:'外部 / 未知占用',free:'可分配',unknown:'状态待确认',invalid_binding:'绑定已失效',conflict:'资源冲突',unbound:'未识别GPU绑定'};
