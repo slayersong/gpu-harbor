@@ -166,7 +166,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
 
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.4.5'}
+        return {'status': 'ok', 'version': '0.4.6'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):

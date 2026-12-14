@@ -2,17 +2,33 @@
 const nodeById=id=>fleetState.nodes.find(n=>n.id===id);
 const fleetCards=()=>fleetState.nodes.flatMap(n=>n.gpus.map(g=>({node:n,gpu:g,key:n.id+'/'+g.uuid})));
 function nodes(){
- return heading('CONNECTED SERVERS','服务器节点','一个后台连接多台服务器；GPU管理和模型推理由各节点在本机执行。','<button class="secondary" data-action="fleet-guide">接入服务器 / Docker NIM</button>')+
+ return heading('CONNECTED SERVERS','服务器节点','','<button class="secondary" data-action="fleet-guide">接入服务器 / Docker NIM</button>')+
  (fleetState.nodes.length?'<div class="model-grid">'+fleetState.nodes.map(n=>panel(n.name,n.id,`<div class="node-summary">${tag(n.online?'在线':'离线',n.online?'':'danger')}<p>连接方式：${esc(n.transport==='ssh'?'SSH 加密连接':'后台本机')}</p><p>${n.gpus.length} 张 GPU · ${n.resources.length} 个整卡/MIG资源 · ${n.services.length} 个服务</p><p>主机可用内存 ${gb(n.host_memory_available)} / ${gb(n.host_memory_total)} GiB</p><p>MIG组件：${n.mig_available?'已连接，变更仍需维护授权':'未连接，仅查看'}</p>${n.error?'<div class="notice warning">'+esc(n.error)+'；展示的是最后已知信息。</div>':''}<button class="secondary" data-node-filter="${esc(n.id)}">查看该节点 GPU</button><details><summary>已接入的 NIM / 模型服务</summary>${n.services.map(r=>`<div class="service-row"><strong>${esc(r.name)}</strong>${pill(r)}<button class="text-button" data-action="fleet-service" data-node="${esc(n.id)}" data-id="${esc(r.id)}" data-operation="${r.running?'stop':'start'}" ${!n.online||!(r.running?r.allow_stop:r.allow_start)||(!r.running&&r.can_start===false)?'disabled':''}>${r.running?'暂停':'启动'}</button></div>`).join('')}</details></div>`)).join('')+'</div>':empty('尚未登记服务器','点击“接入服务器 / Docker NIM”查看连接步骤。'));
 }
 function overview(){
- const online=fleetState.nodes.filter(n=>n.online),cards=online.flatMap(n=>n.gpus),pools=fleetState.models||[];
- const total=cards.reduce((s,g)=>s+(g.memory_total_mib||0),0),used=cards.reduce((s,g)=>s+(g.memory_used_mib||0),0);
- const summaries=[['在线服务器',online.length+'/'+fleetState.nodes.length],['物理 GPU',cards.length],['已就绪副本',pools.reduce((s,m)=>s+m.replicas.filter(r=>r.state==='ready').length,0)],['今日调用',data.stats.total]];
- return heading('FLEET OVERVIEW','多节点算力总览','汇总已连接节点的实时资源，以及统一网关的用户调用。','<button class="secondary" data-action="refresh">刷新状态</button>')+
- '<div class="stats-grid">'+summaries.map(x=>'<div class="stat"><div class="stat-label">'+x[0]+'</div><div class="stat-value">'+esc(x[1])+'</div></div>').join('')+'</div>'+
- panel('资源池','GPU',`<div class="node-summary"><p>显存已用 ${num(used/1024,2)} / ${num(total/1024,1)} GiB · MIG 分区 ${online.flatMap(n=>n.gpus.flatMap(g=>g.migs||[])).length} 个</p><p>每次请求由一个模型副本处理，只用分给它的显存。</p><a class="text-button" href="#resources">查看资源与批量 MIG 操作 ↗</a></div>`)+
- panel('服务器状态','NODES','<div class="node-summary">'+fleetState.nodes.map(n=>'<p>'+esc(n.name)+' · '+(n.online?'在线':'离线（最后已知状态）')+' · '+n.gpus.length+' 张 GPU</p>').join('')+'</div>');
+ const online=fleetState.nodes.filter(node=>node.online);
+ const cards=online.flatMap(node=>node.gpus);
+ const used=cards.reduce((sum,gpu)=>sum+(gpu.memory_used_mib||0),0);
+ const total=cards.reduce((sum,gpu)=>sum+(gpu.memory_total_mib||0),0);
+ const migs=cards.reduce((sum,gpu)=>sum+(gpu.migs||[]).length,0);
+ const ready=(fleetState.models||[]).reduce((sum,model)=>sum+model.replicas.filter(replica=>replica.state==='ready').length,0);
+ const summaries=[
+  ['在线服务器',online.length+' / '+fleetState.nodes.length+' 台'],
+  ['在线 GPU',cards.length],
+  ['可用模型副本',ready],
+  ['近 24 小时请求数',data.stats.total],
+ ];
+ const usage=total>0?`显存已用 ${num(used/1024,2)} / ${num(total/1024,1)} GiB · MIG 分区 ${migs} 个`:'暂无在线 GPU 数据';
+ const serverRows=fleetState.nodes.map(node=>`<p><span data-no-i18n>${esc(node.name)}</span> · <span>${node.online?'在线':'离线（上次数据）'}</span> · <span>${node.gpus.length} 张 GPU</span></p>`).join('');
+ return heading('','算力总览','','<button class="secondary" data-action="refresh">刷新</button>')+
+  '<div class="stats-grid">'+summaries.map(([label,value])=>`<div class="stat"><div class="stat-label">${label}</div><div class="stat-value">${esc(value)}</div></div>`).join('')+'</div>'+
+  panel('GPU 用量','',`<div class="node-summary"><p>${usage}</p><p>每次请求由一个模型副本处理，只用分给它的显存。</p><a class="text-button" href="#resources">管理 GPU 和 MIG</a></div>`)+
+  panel('服务器状态','','<div class="node-summary">'+(serverRows||'<p>尚未登记服务器</p>')+'</div>');
+}
+function settings(){
+ const language=document.documentElement.lang;
+ return heading('','设置','')+
+  panel('界面语言','',`<div class="node-summary"><label>语言<select data-language-select><option value="zh-CN" ${language==='zh-CN'?'selected':''}>中文</option><option value="en" ${language==='en'?'selected':''}>English</option></select></label><p>语言设置会保存在当前浏览器。</p></div>`);
 }
 const allocationNames={allocated:'运行中已分配',released:'已释放配额',blocked:'外部 / 未知占用',free:'可分配',unknown:'状态待确认',invalid_binding:'绑定已失效',conflict:'资源冲突',unbound:'未识别GPU绑定'};
 function allocationBadge(value){return tag(allocationNames[value]||'待确认',value==='free'||value==='released'?'':value==='allocated'?'neutral':'warning')}
@@ -20,22 +36,22 @@ function availableResource(r){return r.allocation_state?r.allocation_state==='fr
 function serviceNames(node,ids){return ids.map(id=>node.services.find(s=>s.id===id)?.name||id).join('、')}
 function resources(){
  const cards=fleetCards().filter(x=>selectedFleetNode==='all'||x.node.id===selectedFleetNode);
- return heading('MULTI-NODE GPU POOL','GPU 资源池','实际显存来自驱动采样；资源配额表示正在运行的模型分配，两者分开统计。',`<button class="primary" data-action="fleet-mig" ${selectedGpus.size?'':'disabled'}>批量 MIG 操作（${selectedGpus.size}）</button>`)+
+ return heading('MULTI-NODE GPU POOL','GPU 资源池','显存显示实际用量，资源配额显示分配情况。',`<button class="primary" data-action="fleet-mig" ${selectedGpus.size?'':'disabled'}>批量 MIG 操作（${selectedGpus.size}）</button>`)+
  `<div class="gpu-operations"><label>服务器<select id="fleet-node-filter"><option value="all">全部服务器</option>${fleetState.nodes.map(n=>`<option value="${esc(n.id)}" ${selectedFleetNode===n.id?'selected':''}>${esc(n.name)}${n.online?'':'（离线）'}</option>`).join('')}</select></label><button class="secondary" data-action="fleet-replicas">给模型分配整卡 / MIG 副本</button></div>`+
- '<div class="notice">模型暂停后释放资源配额，原设备绑定仅保留为下次启动目标。资源被其他模型使用时，原模型不能直接启动；启动和新分配都会重新检查。实际显存仍以驱动采样为准。</div>'+
+ '<div class="notice">暂停模型会释放配额。再次启动前会检查原设备是否可用。</div>'+
  (cards.length?'<div class="gpu-inventory">'+cards.map(({node:n,gpu:g,key})=>{
   const units=n.resources.filter(r=>r.gpu_uuid===g.uuid),active=units.filter(r=>r.services.length),free=units.filter(availableResource),blocked=units.filter(r=>r.blockers?.length),inactive=[...new Set(units.flatMap(r=>r.inactive_bindings||[]))];
   return panel(n.name+' / GPU '+g.index,n.id,
    `<div class="gpu-operations"><label class="checkbox"><input type="checkbox" data-gpu-target="${esc(key)}" ${selectedGpus.has(key)?'checked':''} ${!n.online||!g.supported?'disabled':''}>选择此卡</label>${tag(n.online?'在线':'离线',n.online?'':'danger')}</div>`+
-   gpuCard(g)+`<div class="node-summary"><p><strong>当前布局：</strong>${esc(migCurrentLabel(g))}</p><p>MIG维护权限：${g.policy?.allow_changes&&g.policy?.maintenance?'已开放，操作前需确认':'未开放'}</p>${g.device_holders?.length?'<p class="inline-note">设备句柄占用：'+g.device_holders.map(h=>esc(h.name)+' (PID '+esc(h.pid)+')').join('、')+'。预览会区分可暂停模型与其他进程。</p>':''}<strong>资源配额：${active.length} 运行中已分配 / ${free.length} 可分配 / ${blocked.length} 外部或未知占用</strong><p>暂停模型保留绑定：${inactive.length} 个（不占配额）</p><p class="inline-note">配额按整卡或MIG实例计算，不等于实际使用了多少显存。</p></div>`+
+   gpuCard(g)+`<div class="node-summary"><p><strong>当前布局：</strong>${esc(migCurrentLabel(g))}</p><p>MIG维护权限：${g.policy?.allow_changes&&g.policy?.maintenance?'已开放，操作前需确认':'未开放'}</p>${g.device_holders?.length?'<p class="inline-note">设备句柄占用：'+g.device_holders.map(h=>esc(h.name)+' (PID '+esc(h.pid)+')').join('、')+'。预览会区分可暂停模型与其他进程。</p>':''}<strong>资源配额：${active.length} 运行中已分配 / ${free.length} 可分配 / ${blocked.length} 外部或未知占用</strong><p>暂停模型保留绑定：${inactive.length} 个（不占配额）</p><p class="inline-note">配额按整卡或 MIG 实例计。</p></div>`+
    '<div class="allocation-list">'+units.map(r=>`<div class="allocation-row"><div class="gpu-operations"><strong>${r.kind==='mig'?esc(r.profile):'整卡配额'} · ${num(r.memory_mib/1024,2)} GiB</strong>${allocationBadge(r.allocation_state||(!r.services.length?'free':'allocated'))}</div><div class="node-summary"><div class="serial">${esc(r.id)}</div><p>当前分配：${esc(serviceNames(n,r.services)||'无')}</p>${r.inactive_bindings?.length?'<p>暂停绑定：'+esc(serviceNames(n,r.inactive_bindings))+'（配额已释放）</p>':''}${r.visible_containers?.length?'<p class="inline-note">仅设备可见、未发现该卡GPU进程：'+esc(r.visible_containers.join('、'))+'</p>':''}${r.blockers?.length?'<p class="danger-text">'+esc(r.blockers.join('；'))+'</p>':''}</div></div>`).join('')+'</div>');
  }).join('')+'</div>':empty('没有可展示的 GPU','请先在“服务器节点”接入节点。'));
 }
 function models(){
  const pools=fleetState.models||[];
- return heading('MODEL REPLICAS','模型与资源分配','同一模型可以有多个NIM副本，每个副本绑定一个整卡或MIG资源，并共用模型别名和API授权。','<button class="primary" data-action="fleet-replicas">部署已有模型副本</button>')+
- (pools.length?pools.map(m=>panel(m.name,m.id,`<div class="node-summary"><p>客户端 Model：<code>${esc(m.served_name)}</code> · ${m.replicas.filter(r=>r.state==='ready').length} / ${m.replicas.length} 副本就绪</p>${m.error?'<p class="danger-text">'+esc(m.error)+'</p>':''}<button class="secondary" data-action="fleet-replicas" data-id="${esc(m.name)}">增加副本并选择 GPU / MIG</button></div><div class="table-scroll"><table><thead><tr><th>服务器 / 容器</th><th>保留的设备绑定</th><th>资源配额</th><th>模型状态</th><th>操作</th></tr></thead><tbody>${m.replicas.map(r=>`<tr><td>${esc(nodeById(r.node_id)?.name||r.node_id)}<small>${esc(r.container)}</small></td><td class="serial">${r.gpu_refs.map(esc).join('<br>')||'未识别设备约束'}</td><td>${allocationBadge(r.allocation_state||(r.running?'allocated':'released'))}${!r.running&&r.start_block_reason?'<small class="danger-text">'+esc(r.start_block_reason)+'</small>':''}</td><td>${pill(r)}</td><td><button class="text-button" data-action="fleet-service" data-node="${esc(r.node_id)}" data-id="${esc(r.id)}" data-operation="${r.running?'stop':'start'}" ${!nodeById(r.node_id)?.online||!(r.running?r.allow_stop:r.allow_start)||(!r.running&&r.can_start===false)?'disabled':''}>${r.running?'暂停服务':'启动服务'}</button></td></tr>`).join('')}</tbody></table></div>`)).join(''):empty('尚未接入 Docker NIM','先登记现有NIM容器和模型别名，再为同一模型增加副本。'))+
- '<div class="notice">新增副本会使用目标节点已有的NIM模板、镜像与模型挂载，不自动跨节点下载镜像/复制权重。显存、主机内存或模板不匹配时会拒绝。服务“已启动”不代表模型已就绪。</div>'+
+ return heading('MODEL REPLICAS','模型与资源分配','','<button class="primary" data-action="fleet-replicas">部署已有模型副本</button>')+
+ (pools.length?pools.map(m=>panel(m.name,m.id,`<div class="node-summary"><p>客户端 Model：<code>${esc(m.served_name)}</code> · ${m.replicas.filter(r=>r.state==='ready').length} / ${m.replicas.length} 副本就绪</p>${m.error?'<p class="danger-text">'+esc(m.error)+'</p>':''}<button class="secondary" data-action="fleet-replicas" data-id="${esc(m.name)}">增加副本并选择 GPU / MIG</button></div><div class="table-scroll"><table><thead><tr><th>服务器 / 容器</th><th>保留的设备绑定</th><th>资源配额</th><th>模型状态</th><th>操作</th></tr></thead><tbody>${m.replicas.map(r=>`<tr><td>${esc(nodeById(r.node_id)?.name||r.node_id)}<small>${esc(r.container)}</small></td><td class="serial">${r.gpu_refs.map(esc).join('<br>')||'未识别设备约束'}</td><td>${allocationBadge(r.allocation_state||(r.running?'allocated':'released'))}${!r.running&&r.start_block_reason?'<small class="danger-text">'+esc(r.start_block_reason)+'</small>':''}</td><td>${pill(r)}</td><td><button class="text-button" data-action="fleet-service" data-node="${esc(r.node_id)}" data-id="${esc(r.id)}" data-operation="${r.running?'stop':'start'}" ${!nodeById(r.node_id)?.online||!(r.running?r.allow_stop:r.allow_start)||(!r.running&&r.can_start===false)?'disabled':''}>${r.running?'暂停服务':'启动服务'}</button></td></tr>`).join('')}</tbody></table></div>`)).join(''):empty('尚未接入 Docker NIM','请先接入已有的 NIM 服务。'))+
+ '<div class="notice">部署副本使用节点已有的镜像和模板。模型加载完成后才可调用。</div>'+
  '<button class="text-button" data-action="fleet-guide">接入已有 Docker NIM 的方法</button>';
 }
 function fleetGuide(){
@@ -162,12 +178,12 @@ function forgotPassword(){
 }
 const $ = (s, root=document) => root.querySelector(s);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const date = ts => ts ? new Date(ts*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '尚未使用';
+const date = ts => ts ? new Date(ts*1000).toLocaleString(document.documentElement.lang,{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}) : '尚未使用';
 const relative = ts => !ts ? '尚未使用' : Date.now()/1000-ts < 60 ? '刚刚' : Date.now()/1000-ts < 3600 ? Math.floor((Date.now()/1000-ts)/60)+' 分钟前' : date(ts);
 const gb = n => n == null ? '—' : (n/1024**3).toFixed(1);
-const num = (n, digits=0) => n == null ? '—' : Number(n).toLocaleString('zh-CN',{maximumFractionDigits:digits});
+const num = (n, digits=0) => n == null ? '—' : Number(n).toLocaleString(document.documentElement.lang,{maximumFractionDigits:digits});
 const statusNames={ready:'运行中',stopped:'已暂停',starting:'启动中',stopping:'停止中',running:'运行中',offline:'节点离线',error:'配置错误'};
-const pageNames={overview:'总览',resources:'GPU 资源',models:'模型与副本',nodes:'服务器节点',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南',security:'账号与安全'};
+const pageNames={overview:'总览',resources:'GPU 资源',models:'模型与副本',nodes:'服务器节点',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南',security:'账号与安全',settings:'设置'};
 const actionNames={start:'启动服务',stop:'暂停服务',assign:'分配 GPU'};
 let fleetState={nodes:[],models:[]},selectedFleetNode='all',selectedGpus=new Set();
 let migState={available:false,gpus:[],error:null};
@@ -199,9 +215,9 @@ function showWorkspace(){
   location.replace('/guide/'+guide);
   return;
  }
- $('#password-screen').hidden=true;$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取服务器状态…</div>';refresh()}
-function heading(kicker,title,subtitle,actions=''){return `<div class="page-heading"><div><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="heading-actions">${actions}</div></div>`}
-function panel(title,index,body,extra=''){return `<section class="panel"><div class="panel-head"><div class="panel-title"><span class="index">${index}</span><h2>${esc(title)}</h2></div>${extra}</div>${body}</section>`}
+ $('#password-screen').hidden=true;$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取总览…</div>';refresh()}
+function heading(_kicker,title,subtitle,actions=''){return `<div class="page-heading"><div><h1>${esc(title)}</h1>${subtitle?'<p>'+esc(subtitle)+'</p>':''}</div><div class="heading-actions">${actions}</div></div>`}
+function panel(title,_index,body,extra=''){return `<section class="panel"><div class="panel-head"><div class="panel-title"><h2>${esc(title)}</h2></div>${extra}</div>${body}</section>`}
 function allModels(){return [...(fleetState.models||[]),...(data?.cluster.models||[])]}
 function modelById(id){return allModels().find(m=>m.id===id)}
 function gpuCard(g){
@@ -216,7 +232,7 @@ function chart(){
  const points=h.map(p=>[(p.ts-start)/Math.max(1,end-start)*width, height-Math.min(max,p.memory_used_mib)/max*(height-8)]);
  const line=points.map(p=>p.join(',')).join(' ');
  const area=`0,${height} ${line} ${width},${height}`;
- const label=t=>new Date(t*1000).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
+ const label=t=>new Date(t*1000).toLocaleTimeString(document.documentElement.lang,{hour:'2-digit',minute:'2-digit'});
  return `<div class="chart-wrap"><div class="chart-legend"><span><i class="legend-square"></i>实际已用显存</span><span>单位 GiB · 最近一小时</span></div><svg class="chart-svg" viewBox="-38 -5 695 165" preserveAspectRatio="none" role="img" aria-label="服务器实际显存使用趋势"><defs><linearGradient id="area-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c5f7a3" stop-opacity=".2"/><stop offset="100%" stop-color="#c5f7a3" stop-opacity="0"/></linearGradient></defs>${[0,1,2,3].map(i=>`<line class="chart-grid" x1="0" x2="650" y1="${i*height/3}" y2="${i*height/3}"/><text class="chart-text" x="-34" y="${i*height/3+3}">${(max*(1-i/3)/1024).toFixed(0)}</text>`).join('')}<polygon points="${area}" fill="url(#area-fill)"/><polyline points="${line}" fill="none" stroke="#c5f7a3" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><div class="chart-axis"><span>${label(start)}</span><span>${h.length} 个真实采样</span><span>${label(end)}</span></div></div>`;
 }
 function legacyOverview(){
@@ -254,17 +270,17 @@ function legacyModels(){
 }
 function clients(){
  const list=data.clients;
- return heading('CLIENT WORKSPACE','用户与 ComfyUI','为每位使用者或每台 ComfyUI 建立独立身份与调用归属。','<button class="primary" data-action="new-client">＋ 新建用户</button>')+
+ return heading('CLIENT WORKSPACE','用户与 ComfyUI','','<button class="primary" data-action="new-client">＋ 新建用户</button>')+
  panel('用户列表','01',list.length?`<div class="table-scroll"><table><thead><tr><th>用户 / 客户端</th><th>活动状态</th><th>API 密钥</th><th>24h 调用</th><th>当前并发</th><th>最近请求</th><th>操作</th></tr></thead><tbody>${list.map(u=>`<tr><td><strong>${esc(u.name)}</strong><small>${esc(u.note||'ComfyUI 客户端')}</small></td><td>${!u.enabled?tag('已停用','danger'):u.active?tag('近 5 分钟活跃'):tag('暂无活动','neutral')}</td><td>${data.keys.filter(k=>k.client_id===u.id&&!k.revoked&&k.expires>Date.now()/1000).length}</td><td class="mono">${u.calls_today}</td><td class="mono">${u.inflight}</td><td>${relative(u.last_seen)}</td><td><button class="text-button" data-action="new-key" data-id="${u.id}" ${u.enabled?'':'disabled'}>发放密钥</button><button class="text-button danger-text" data-action="disable-client" data-id="${u.id}" ${u.enabled?'':'disabled'}>停用</button></td></tr>`).join('')}</tbody></table></div><div class="table-foot"><span>共 ${list.length} 个用户</span><span>身份按 API Key 识别，多个客户端请使用不同 Key</span></div>`:empty('创建第一个用户','例如「设计组 / ComfyUI-01」，再为它发放独立的模型访问密钥。','♧'));
 }
 function keys(){
- return heading('ACCESS MANAGEMENT','API 密钥','控制每一个客户端能调用的模型、频率与并发。','<button class="primary" data-action="new-key">＋ 创建 API Key</button>')+
- `<div class="notice"><span>⚿</span><div>完整密钥仅在创建时显示一次。后台保存密钥摘要；撤销后新请求立即失效，已开始的流式请求可能继续完成。</div></div>`+
+ return heading('ACCESS MANAGEMENT','API 密钥','','<button class="primary" data-action="new-key">＋ 创建 API Key</button>')+
+ `<div class="notice"><span>⚿</span><div>密钥只显示一次。撤销后会拒绝新请求，已开始的请求可能继续完成。</div></div>`+
  panel('访问密钥','01',data.keys.length?`<div class="table-scroll"><table><thead><tr><th>名称 / 密钥前缀</th><th>所属用户</th><th>可用模型</th><th>限制</th><th>有效期</th><th>状态</th><th>操作</th></tr></thead><tbody>${data.keys.map(k=>`<tr><td><strong>${esc(k.name)}</strong><small class="mono">${esc(k.prefix)}</small></td><td>${esc(k.client_name)}</td><td>${k.models.map(m=>tag(modelById(m)?.name||m,'neutral')).join(' ')}</td><td><span class="mono">${k.rpm} RPM</span><small>最多 ${k.concurrency} 个并发</small></td><td>${date(k.expires)}<small>最近使用：${relative(k.last_used)}</small></td><td>${k.revoked?tag('已撤销','danger'):k.expires<Date.now()/1000?tag('已过期','warning'):tag('有效')}</td><td><button class="text-button danger-text" data-action="revoke-key" data-id="${k.id}" ${k.revoked?'disabled':''}>撤销</button></td></tr>`).join('')}</tbody></table></div>`:empty('尚未发放 API Key','创建用户后，可为它分配模型权限并生成访问密钥。','⚿'));
 }
 const auditNames={'admin.login':'管理员登录','client.created':'新建客户端','client.disabled':'停用客户端','key.created':'创建 API Key','key.revoked':'撤销 API Key','model.start':'启动模型','model.stop':'暂停模型','model.assign':'修改 GPU 分配','model.operation_failed':'模型操作失败'};
 function activity(){
- return heading('REQUEST OBSERVABILITY','调用与审计','查看真实请求元数据与管理操作。不会记录提示词和生成内容。',tag('请求保留 30 天','neutral'))+
+ return heading('REQUEST OBSERVABILITY','调用与审计','只记录请求信息和管理操作。',tag('请求保留 30 天','neutral'))+
  panel('最近推理请求','01',logs.calls.length?`<div class="table-scroll"><table><thead><tr><th>时间</th><th>用户</th><th>模型</th><th>状态</th><th>耗时</th><th>Token / 输入 · 输出</th><th>说明</th></tr></thead><tbody>${logs.calls.map(r=>`<tr><td class="mono">${date(r.started)}</td><td><strong>${esc(r.client_name||'—')}</strong><small>${esc(r.key_name||'—')}</small></td><td>${esc(modelById(r.model)?.name||r.model)}</td><td>${r.finished?tag(String(r.status),r.status>=400?'danger':''):tag('推理中','warning')}</td><td class="mono">${r.latency_ms==null?'—':num(r.latency_ms)+' ms'}</td><td class="mono">${num(r.input_tokens)} / ${num(r.output_tokens)}</td><td>${r.stream?'SSE 流式':'标准响应'}${r.error?'<small>'+esc(r.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></div>`:empty('还没有推理请求','客户端通过本网关调用模型后，请求记录会出现在这里。','≋'))+
  `<div style="height:22px"></div>`+panel('管理操作审计','02',logs.audit.length?`<div class="table-scroll"><table><thead><tr><th>时间</th><th>操作</th><th>详情</th></tr></thead><tbody>${logs.audit.map(r=>`<tr><td class="mono">${date(r.ts)}</td><td>${esc(auditNames[r.action]||r.action)}</td><td class="log-detail mono">${esc(r.detail)}</td></tr>`).join('')}</tbody></table></div>`:empty('尚无操作记录','管理操作会自动记入审计。'));
 }
@@ -284,32 +300,32 @@ function render(){
  document.querySelectorAll('[data-page]').forEach(el=>el.classList.toggle('active',el.dataset.page===page));
  const useFleet=fleetState.nodes.length>0;
  const stale=useFleet?fleetState.nodes.some(n=>!n.online):(data.cluster.errors.length || !data.cluster.sampled_at || Date.now()/1000-data.cluster.sampled_at>35);
- $('#connection-label').textContent=stale?'采样异常':'实时连接';
+ $('#connection-label').textContent=stale?'更新异常':'数据已更新';
  $('.live-label .status-dot').style.background=stale?'var(--amber)':'var(--mint)';
  const sampleTime=useFleet?fleetState.sampled_at:data.cluster.sampled_at;
- $('#sample-time').textContent=sampleTime?'最近采样 '+new Date(sampleTime*1000).toLocaleTimeString('zh-CN')+' · 每 10 秒更新':'等待首次采样';
+ $('#sample-time').textContent=sampleTime?'更新于 '+new Date(sampleTime*1000).toLocaleTimeString(document.documentElement.lang)+' · 每 10 秒刷新':'等待数据';
  if(page==='security'){renderSecurity();return}
- const warning=stale?'<div class="notice danger">⚠ '+esc(useFleet?'部分节点不可达；离线节点只展示最后采样，不能执行变更':(data.cluster.errors.join('；')||'数据已过期，请检查集群连接'))+'</div>':'';
- content.innerHTML=warning+({overview,resources,models,nodes,clients,keys,activity,connect}[page])();
+ const warning=stale?'<div class="notice danger">⚠ '+esc(useFleet?'部分服务器离线。以下是上次数据，恢复在线后才能操作。':(data.cluster.errors.join('；')||'数据未更新，请检查集群连接。'))+'</div>':'';
+ content.innerHTML=warning+({overview,resources,models,nodes,clients,keys,activity,connect,settings}[page])();
 }
 async function refresh(){
  if(refreshing||!csrf||mustChangePassword)return;
  refreshing=true;
- try{const [o,l,m,f]=await Promise.all([api('/api/overview'),api('/api/calls'),api('/api/gpu-management'),api('/api/fleet')]);data=o;logs=l;migState=m;fleetState=f;if(!modal.open)render()}catch(e){if(csrf)toast(e.message,true)}finally{refreshing=false}
+ try{const [o,l,m,f]=await Promise.all([api('/api/overview'),api('/api/calls'),api('/api/gpu-management'),api('/api/fleet')]);data=o;logs=l;migState=m;fleetState=f;if(!modal.open)render()}catch(e){if(csrf)toast(e.message==='请求失败'?'刷新失败，请重试。':e.message,true)}finally{refreshing=false}
 }
 function openModal(title,body){newKey='';$('#modal-content').innerHTML=`<div class="modal-header"><h2>${esc(title)}</h2><button class="close-modal" aria-label="关闭">×</button></div><div class="modal-body">${body}</div>`;if(!modal.open)modal.showModal();$('.close-modal',modal).onclick=()=>closeModal()}
 function closeModal(){modal.close();newKey='';$('#modal-content').innerHTML='';if(data)render()}
 function formError(message){let el=$('.form-error',modal);if(el)el.textContent=message;else toast(message,true)}
 async function busy(button,fn){button.disabled=true;try{await fn()}catch(e){formError(e.message)}finally{if(button.isConnected)button.disabled=false}}
 function newClient(){
- openModal('新建用户 / ComfyUI',`<form id="client-form"><label>名称<input name="name" maxlength="64" placeholder="例如：设计组 / ComfyUI-01" required autofocus></label><label>备注<textarea name="note" maxlength="300" placeholder="使用者、设备或用途"></textarea></label><p class="inline-note">这是用于密钥授权和调用归属的客户端身份，不是新的管理后台账号。</p><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">创建用户</button></div></form>`);
+ openModal('新建用户 / ComfyUI',`<form id="client-form"><label>名称<input name="name" maxlength="64" placeholder="例如：设计组 / ComfyUI-01" required autofocus></label><label>备注<textarea name="note" maxlength="300" placeholder="使用者、设备或用途"></textarea></label><p class="inline-note">用于分配 API 密钥和记录调用。</p><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">创建用户</button></div></form>`);
  $('#client-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);await post('/api/clients',{name:f.get('name'),note:f.get('note')});closeModal();await refresh();toast('用户已创建，可继续发放密钥')})};
 }
 function newKeyDialog(clientId=''){
  const clients=data.clients.filter(c=>c.enabled);
  if(!clients.length){toast('请先创建一个用户');newClient();return}
  openModal('创建 API Key',`<form id="key-form"><label>所属用户<select name="client_id">${clients.map(c=>`<option value="${c.id}" ${c.id===clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>密钥名称<input name="name" maxlength="64" placeholder="例如：ComfyUI 本机访问" required></label><label>允许调用的模型</label>${allModels().map(m=>`<label class="checkbox"><input type="checkbox" name="models" value="${m.id}" checked>${esc(m.name)} ${pill(m)}</label>`).join('')}<div class="form-grid" style="margin-top:18px"><label>每分钟请求数<input type="number" name="rpm" min="1" max="600" value="30" required></label><label>最大并发<input type="number" name="concurrency" min="1" max="16" value="2" required></label></div><label>有效天数<input type="number" name="days" min="1" max="365" value="30" required></label><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">生成密钥</button></div></form>`);
- $('#key-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);const result=await post('/api/keys',{client_id:f.get('client_id'),name:f.get('name'),models:f.getAll('models'),rpm:Number(f.get('rpm')),concurrency:Number(f.get('concurrency')),days:Number(f.get('days'))});openModal('密钥已生成',`<div class="notice warning">完整密钥仅此一次显示。请复制后妥善保存，不要放入公开工作流或代码仓库。</div><div class="key-secret" id="new-key-secret">${esc(result.api_key)}</div><label>Base URL<code style="display:block;padding:10px">${esc(location.origin+'/v1')}</code></label><div class="modal-footer"><button class="secondary" data-action="copy-key">复制密钥</button><button class="primary" data-action="close">我已保存</button></div>`);newKey=result.api_key;await refresh()})};
+ $('#key-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);const result=await post('/api/keys',{client_id:f.get('client_id'),name:f.get('name'),models:f.getAll('models'),rpm:Number(f.get('rpm')),concurrency:Number(f.get('concurrency')),days:Number(f.get('days'))});openModal('密钥已生成',`<div class="notice warning">密钥只显示一次，请复制保存。</div><div class="key-secret" id="new-key-secret">${esc(result.api_key)}</div><label>Base URL<code style="display:block;padding:10px">${esc(location.origin+'/v1')}</code></label><div class="modal-footer"><button class="secondary" data-action="copy-key">复制密钥</button><button class="primary" data-action="close">我已保存</button></div>`);newKey=result.api_key;await refresh()})};
 }
 function confirmDialog(title,text,fn){openModal(title,`<p>${esc(text)}</p><p class="form-error"></p><div class="modal-footer"><button class="secondary" data-action="close">取消</button><button class="danger-button" id="confirm-action">确认操作</button></div>`);$('#confirm-action').onclick=e=>busy(e.target,async()=>{await fn();closeModal();await refresh();toast('操作已完成')})}
 function assignDialog(id=''){
@@ -352,7 +368,7 @@ $('#login-form').onsubmit=async e=>{e.preventDefault();const b=$('button',e.targ
 $('#logout').onclick=async()=>{try{await post('/api/logout')}finally{showLogin()}};
 modal.addEventListener('close',()=>{newKey=''});
 window.addEventListener('hashchange',()=>{if(data&&!modal.open)render()});
-setInterval(()=>{$('#clock').textContent=new Date().toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})+' / '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'})},1000);
+setInterval(()=>{$('#clock').textContent=new Date().toLocaleDateString(document.documentElement.lang,{month:'2-digit',day:'2-digit'})+' / '+new Date().toLocaleTimeString(document.documentElement.lang,{hour:'2-digit',minute:'2-digit'})},1000);
 setInterval(refresh,10000);
 (async()=>{try{const s=await api('/api/session');csrf=s.csrf;mustChangePassword=s.must_change_password;showWorkspace()}catch{showLogin()}})();
 
