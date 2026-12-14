@@ -22,6 +22,7 @@ from .mig import MigManager, ensure_shared, gpu_role, validate_uuid
 from .local_docs import document_page
 from .fleet import Fleet
 from .fleet_api import register_fleet
+from .cnd_api import register_cnd
 from .store import Store, digest, verify_password
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,6 +148,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
         return session
 
     register_fleet(app, store, admin, fleet)
+    register_cnd(app, store, admin, fleet)
 
     @app.get('/guide/{slug}', response_class=HTMLResponse)
     def local_guide(slug: str, s=Depends(admin)):
@@ -158,7 +160,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
 
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.4.3'}
+        return {'status': 'ok', 'version': '0.4.4'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):

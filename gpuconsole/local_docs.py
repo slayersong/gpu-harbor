@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 GUIDES = {
+    'nim-china-deployment': '国内 NIM 部署',
     'multi-node-model-pool': '服务器节点与模型接入',
     'mig-quantity-selector': 'MIG分区方案选择',
     'resource-allocation': '暂停释放GPU资源',

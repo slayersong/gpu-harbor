@@ -1,5 +1,7 @@
 # GPU Harbor 功能文档
 
+- [国内镜像源部署 NIM、Gemma 4 与仓库认证](nim-china-deployment.md)
+
 - [MIG维护权限、当前布局与暂停确认](mig-maintenance-state.md)
 
 - [MIG按驱动能力选择创建数量](mig-quantity-selector.md)
