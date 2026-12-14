@@ -74,7 +74,10 @@ def test_local_docs_are_authenticated_allowlisted_and_have_no_repository_redirec
         assert '返回GPU Harbor' in response.text
     assert c.get('/guide/unknown').status_code==404
     c.cookies.clear()
-    assert c.get('/guide/multi-node-model-pool').status_code==401
+    redirect=c.get('/guide/multi-node-model-pool', follow_redirects=False)
+    assert redirect.status_code==303
+    assert redirect.headers['location']=='/?guide=multi-node-model-pool'
+    assert c.get('/guide/unknown', follow_redirects=False).status_code==404
 
 
 @pytest.mark.parametrize('handles,allowed', [

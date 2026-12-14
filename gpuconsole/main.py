@@ -12,14 +12,14 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cluster import Cluster, MODELS
 from .mig import MigManager, ensure_shared, gpu_role, validate_uuid
-from .local_docs import document_page
+from .local_docs import GUIDES, document_page
 from .fleet import Fleet
 from .fleet_api import register_fleet
 from .cnd_api import register_cnd
@@ -151,7 +151,15 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
     register_cnd(app, store, admin, fleet)
 
     @app.get('/guide/{slug}', response_class=HTMLResponse)
-    def local_guide(slug: str, s=Depends(admin)):
+    def local_guide(slug: str, request: Request):
+        if slug not in GUIDES:
+            raise HTTPException(404, '说明文档不存在')
+        try:
+            admin(request)
+        except HTTPException as exc:
+            if exc.status_code in (401, 403):
+                return RedirectResponse('/?guide=' + slug, status_code=303)
+            raise
         try:
             return HTMLResponse(document_page(slug))
         except FileNotFoundError:

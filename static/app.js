@@ -285,7 +285,14 @@ async function api(path, options={}){
 const post=(path,body={})=>api(path,{method:'POST',body:JSON.stringify(body)});
 function toast(message,error=false){const el=$('#toast');el.textContent=message;el.className='visible'+(error?' error':'');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.className='',4500)}
 function showLogin(){mustChangePassword=false;$('#password-screen').hidden=true;$('#required-password-form').innerHTML='';$('#workspace').hidden=true;$('#login-screen').hidden=false;csrf='';data=null;modal.close();newKey=''}
-function showWorkspace(){if(mustChangePassword){showPasswordRequired();return}$('#password-screen').hidden=true;$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取服务器状态…</div>';refresh()}
+function showWorkspace(){
+ if(mustChangePassword){showPasswordRequired();return}
+ const guide=new URLSearchParams(location.search).get('guide');
+ if(guide&&/^[a-z][a-z0-9-]{0,63}$/.test(guide)){
+  location.replace('/guide/'+guide);
+  return;
+ }
+ $('#password-screen').hidden=true;$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取服务器状态…</div>';refresh()}
 function heading(kicker,title,subtitle,actions=''){return `<div class="page-heading"><div><span class="eyebrow">${esc(kicker)}</span><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div><div class="heading-actions">${actions}</div></div>`}
 function panel(title,index,body,extra=''){return `<section class="panel"><div class="panel-head"><div class="panel-title"><span class="index">${index}</span><h2>${esc(title)}</h2></div>${extra}</div>${body}</section>`}
 function allModels(){return [...(fleetState.models||[]),...(data?.cluster.models||[])]}
