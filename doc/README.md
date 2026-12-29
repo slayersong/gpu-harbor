@@ -16,3 +16,5 @@
 - [原版本验收记录](../docs/acceptance.md)
 
 仓库中的维护技能位于 [skills/hami-gpu-lab](../skills/hami-gpu-lab/SKILL.md)。历史验收截图不代表当前机器实时状态。
+
+- [Kino 视频任务 API](kino-video-api.md)

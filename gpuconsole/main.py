@@ -11,18 +11,20 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .cluster import Cluster, MODELS
+from .courses import register_courses
 from .mig import MigManager, ensure_shared, gpu_role, validate_uuid
 from .local_docs import GUIDES, document_page
 from .fleet import Fleet
 from .fleet_api import register_fleet
-from .store import Store, digest, verify_password
+from .video import SCOPE as VIDEO_SCOPE, VideoQueue, register_video
+from .store import SESSION_IDLE_SECONDS, Store, digest, verify_password
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -67,6 +69,10 @@ class KeyInput(BaseModel):
     days: int = Field(default=30, ge=1, le=365)
 
 
+class KeyAlias(BaseModel):
+    name: str = Field(min_length=1, max_length=64)
+
+
 class PlanInput(BaseModel):
     model_id: str
     action: str
@@ -76,6 +82,7 @@ class PlanInput(BaseModel):
 def create_app(directory=None, cluster=None, transport=None, poll=True, mig_manager=None, fleet_manager=None):
     store = Store(directory or os.getenv('CONSOLE_DATA', str(ROOT / 'data')))
     store.init_admin()
+    video = VideoQueue(store)
     fleet = fleet_manager or Fleet(store.directory)
     cluster = cluster or Cluster()
     plans = {}
@@ -104,7 +111,8 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
     async def lifespan(app):
         app.state.http = httpx.AsyncClient(transport=transport, trust_env=False, timeout=httpx.Timeout(180, connect=8), follow_redirects=False)
         task = asyncio.create_task(collector()) if poll else None
-        yield
+        async with video.worker():
+            yield
         if task:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -166,7 +174,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
 
     @app.get('/healthz')
     def health():
-        return {'status': 'ok', 'version': '0.4.6'}
+        return {'status': 'ok', 'version': '0.4.7'}
 
     @app.post('/api/login')
     def login(body: Login, request: Request):
@@ -184,12 +192,26 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
         attempts.clear()
         raw, csrf = session
         response = JSONResponse({'username': body.username, 'csrf': csrf, 'must_change_password': store.setting('must_change_password') == '1'})
-        response.set_cookie('harbor_session', raw, httponly=True, samesite='strict', secure=os.getenv('CONSOLE_SECURE_COOKIE') == '1', max_age=8 * 3600)
+        set_session_cookie(response, raw)
         store.audit('admin.login', {})
         return response
 
+    def set_session_cookie(response: Response, token: str):
+        response.set_cookie('harbor_session', token, httponly=True, samesite='strict',
+                            secure=os.getenv('CONSOLE_SECURE_COOKIE') == '1', max_age=SESSION_IDLE_SECONDS)
+
     @app.get('/api/session')
-    def session(s=Depends(admin)):
+    def session(request: Request, response: Response, s=Depends(admin)):
+        # The UI calls this on opening the console. Background polling must not extend the session.
+        now = time.time()
+        updated = store.execute(
+            "UPDATE sessions SET expires=MAX(expires, ?) WHERE token=? AND expires>? "
+            "AND auth_version=CAST((SELECT value FROM settings WHERE name='auth_version') AS INTEGER)",
+            (now + SESSION_IDLE_SECONDS, s['token'], now),
+        )
+        if not updated:
+            raise HTTPException(401, '会话已失效，请重新登录')
+        set_session_cookie(response, request.cookies['harbor_session'])
         return {'username': store.setting('admin_name'), 'csrf': s['csrf'], 'must_change_password': store.setting('must_change_password') == '1'}
 
     @app.post('/api/password')
@@ -313,12 +335,22 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
     @app.post('/api/keys')
     async def create_key(body: KeyInput, s=Depends(admin)):
         catalog = {**MODELS, **await fleet.catalog()}
-        if any(m not in catalog for m in body.models):
+        if any(m not in catalog and not (m == VIDEO_SCOPE and video.enabled) for m in body.models):
             raise HTTPException(400, '模型授权无效')
         if not store.rows('SELECT id FROM clients WHERE id=? AND enabled=1', (body.client_id,)):
             raise HTTPException(400, '用户不存在或已停用')
         key_id, raw = store.issue_key(body.client_id, body.name, sorted(set(body.models)), body.rpm, body.concurrency, body.days)
         return {'id': key_id, 'api_key': raw, 'message': '此密钥仅显示一次。关闭后无法再次查看。'}
+
+    @app.patch('/api/keys/{key_id}')
+    def rename_key(key_id: str, body: KeyAlias, s=Depends(admin)):
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(400, '密钥名称不能为空')
+        if not store.execute('UPDATE api_keys SET name=? WHERE id=?', (name, key_id)):
+            raise HTTPException(404, '密钥不存在')
+        store.audit('key.renamed', {'key_id': key_id, 'name': name})
+        return {'id': key_id, 'name': name}
 
     @app.post('/api/keys/{key_id}/revoke')
     def revoke_key(key_id: str, s=Depends(admin)):
@@ -371,11 +403,21 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
             raise HTTPException(401, 'API Key 无效或已过期')
         return rows[0]
 
+    async def course_catalog():
+        scopes = set(MODELS) | set(await fleet.catalog())
+        if video.enabled:
+            scopes.add(VIDEO_SCOPE)
+        return scopes
+
+    register_courses(app, store, admin, course_catalog)
+    register_video(app, video, api_key, admin, store.course_scopes)
+
     @app.get('/v1/models')
     async def api_models(request: Request):
         key = api_key(request)
         catalog = {**MODELS, **await fleet.catalog()}
-        return {'object': 'list', 'data': [{'id': catalog[m]['served_name'], 'object': 'model', 'owned_by': catalog[m]['publisher']} for m in json.loads(key['models']) if m in catalog]}
+        scopes = store.course_scopes(key['id'], json.loads(key['models']))
+        return {'object': 'list', 'data': [{'id': catalog[m]['served_name'], 'object': 'model', 'owned_by': catalog[m]['publisher']} for m in scopes if m in catalog]}
 
     async def proxy(request: Request, endpoint):
         key = api_key(request)
@@ -394,7 +436,7 @@ def create_app(directory=None, cluster=None, transport=None, poll=True, mig_mana
             raise HTTPException(400, '请求必须为 JSON 对象')
         catalog = {**MODELS, **await fleet.catalog()}
         model_id = next((m for m, v in catalog.items() if body.get('model') in [m, v['served_name']]), None)
-        if model_id not in json.loads(key['models']):
+        if model_id not in store.course_scopes(key['id'], json.loads(key['models'])):
             raise HTTPException(403, '此 API Key 未获该模型授权')
         if not isinstance(body.get('stream', False), bool):
             raise HTTPException(400, 'stream 必须为布尔值')

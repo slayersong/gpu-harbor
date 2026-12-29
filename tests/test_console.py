@@ -78,6 +78,39 @@ def request(key, **extra):
     return {'headers': {'Authorization': 'Bearer '+key['api_key']}, 'json': {'model': 'Qwen/Qwen3-4B-Instruct-2507', 'messages': [{'role': 'user', 'content': 'hello'}], **extra}}
 
 
+def test_course_reopens_same_llm_key(rig):
+    client, admin, _, _, _ = rig
+    student, other = make_key(rig), make_key(rig)
+    route = '/v1/chat/completions'
+    course = {'name': 'Class 1', 'key_ids': [student['id']], 'scopes': ['qwen3-4b']}
+    response = client.post('/api/courses', json=course, headers=admin)
+    assert response.status_code == 200, response.text
+    status = '/api/courses/'+response.json()['id']+'/status'
+    for enabled in (False, True, False, True):
+        assert client.post(status, json={'enabled': enabled}, headers=admin).status_code == 200
+        assert client.post(route, **request(student)).status_code == (200 if enabled else 403)
+        models = client.get('/v1/models', headers=request(student)['headers']).json()['data']
+        assert bool(models) == enabled
+    assert client.post(route, **request(other)).status_code == 200
+
+
+def test_rename_class_key_preserves_bearer_and_course_membership(rig):
+    client, admin, store, _, _ = rig
+    key = make_key(rig)
+    response = client.post('/api/courses', headers=admin, json={
+        'name': 'Grade 1 Class 2', 'key_ids': [key['id']], 'scopes': ['qwen3-4b']})
+    assert response.status_code == 200, response.text
+    course_id = response.json()['id']
+    route = '/api/keys/'+key['id']
+    assert client.patch(route, json={'name': 'Grade 1 Class 2 LLM'}).status_code == 403
+    result = client.patch(route, headers=admin, json={'name': ' Grade 1 Class 2 LLM '})
+    assert result.json() == {'id': key['id'], 'name': 'Grade 1 Class 2 LLM'}
+    assert store.rows('SELECT key_id FROM course_keys WHERE course_id=?', (course_id,)) == [{'key_id': key['id']}]
+    assert client.post('/v1/chat/completions', **request(key)).status_code == 403
+    assert client.post(f'/api/courses/{course_id}/status', json={'enabled': True}, headers=admin).status_code == 200
+    assert client.post('/v1/chat/completions', **request(key)).status_code == 200
+
+
 def test_auth_csrf_and_origin(rig):
     c, headers, store, _, _ = rig
     assert c.post('/api/clients', json={'name': 'bad'}).status_code == 403

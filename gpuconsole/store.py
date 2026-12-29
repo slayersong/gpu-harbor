@@ -8,6 +8,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+SESSION_IDLE_SECONDS = 7 * 24 * 3600
+
 
 def digest(value):
     return hashlib.sha256(value.encode()).hexdigest()
@@ -43,6 +45,10 @@ class Store:
                 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY,expires REAL NOT NULL,csrf TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS clients (id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,note TEXT NOT NULL,created REAL NOT NULL,enabled INTEGER NOT NULL DEFAULT 1);
                 CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES clients(id),name TEXT NOT NULL,hash TEXT UNIQUE NOT NULL,prefix TEXT NOT NULL,models TEXT NOT NULL,rpm INTEGER NOT NULL,concurrency INTEGER NOT NULL,expires REAL NOT NULL,created REAL NOT NULL,revoked REAL);
+                CREATE TABLE IF NOT EXISTS courses (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS classroom_keys (key_id TEXT PRIMARY KEY REFERENCES api_keys(id));
+                CREATE TABLE IF NOT EXISTS course_keys (course_id TEXT REFERENCES courses(id), key_id TEXT REFERENCES classroom_keys(key_id), PRIMARY KEY(course_id,key_id));
+                CREATE INDEX IF NOT EXISTS course_keys_by_key ON course_keys(key_id);
                 CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY,key_id TEXT,client_id TEXT,model TEXT NOT NULL,started REAL NOT NULL,finished REAL,status INTEGER,latency_ms REAL,input_tokens INTEGER,output_tokens INTEGER,error TEXT,stream INTEGER NOT NULL DEFAULT 0);
                 CREATE INDEX IF NOT EXISTS calls_started ON calls(started);
                 CREATE INDEX IF NOT EXISTS calls_key ON calls(key_id,started);
@@ -80,6 +86,15 @@ class Store:
     def audit(self, action, detail):
         self.execute('INSERT INTO audit(ts,action,detail) VALUES(?,?,?)', (time.time(), action, json.dumps(detail, ensure_ascii=False)))
 
+    def course_scopes(self, key_id, models):
+        rows = self.rows('''SELECT c.scopes FROM classroom_keys k
+            LEFT JOIN course_keys m ON m.key_id=k.key_id
+            LEFT JOIN courses c ON c.id=m.course_id AND c.enabled=1 WHERE k.key_id=?''', (key_id,))
+        if not rows:
+            return models
+        enabled = {scope for row in rows if row['scopes'] for scope in json.loads(row['scopes'])}
+        return [scope for scope in models if scope in enabled]
+
     def setting(self, name):
         rows = self.rows('SELECT value FROM settings WHERE name=?', (name,))
         return rows[0]['value'] if rows else None
@@ -102,7 +117,7 @@ class Store:
                 return None
             db.execute('DELETE FROM sessions WHERE expires<?', (time.time(),))
             db.execute('INSERT INTO sessions(token,expires,csrf,auth_version) VALUES(?,?,?,?)',
-                       (digest(raw), time.time() + 8 * 3600, csrf, int(settings['auth_version'])))
+                       (digest(raw), time.time() + SESSION_IDLE_SECONDS, csrf, int(settings['auth_version'])))
         return raw, csrf
 
     def change_password(self, new_password, current_password=None, session_token=None):

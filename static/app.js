@@ -47,10 +47,16 @@ function resources(){
    '<div class="allocation-list">'+units.map(r=>`<div class="allocation-row"><div class="gpu-operations"><strong>${r.kind==='mig'?esc(r.profile):'整卡配额'} · ${num(r.memory_mib/1024,2)} GiB</strong>${allocationBadge(r.allocation_state||(!r.services.length?'free':'allocated'))}</div><div class="node-summary"><div class="serial">${esc(r.id)}</div><p>当前分配：${esc(serviceNames(n,r.services)||'无')}</p>${r.inactive_bindings?.length?'<p>暂停绑定：'+esc(serviceNames(n,r.inactive_bindings))+'（配额已释放）</p>':''}${r.visible_containers?.length?'<p class="inline-note">仅设备可见、未发现该卡GPU进程：'+esc(r.visible_containers.join('、'))+'</p>':''}${r.blockers?.length?'<p class="danger-text">'+esc(r.blockers.join('；'))+'</p>':''}</div></div>`).join('')+'</div>');
  }).join('')+'</div>':empty('没有可展示的 GPU','请先在“服务器节点”接入节点。'));
 }
+function workloadControls(){
+ const workloads=fleetState.nodes.flatMap(n=>n.services.filter(r=>!r.alias).map(r=>({n,r})));
+ if(!workloads.length)return '';
+ return panel('其他 GPU 服务','',`<div class="table-scroll"><table><thead><tr><th>服务 / 服务器</th><th>保留的设备绑定</th><th>资源配额</th><th>服务状态</th><th>操作</th></tr></thead><tbody>${workloads.map(({n,r})=>`<tr><td>${esc(r.name)}<small>${esc(n.name)} · ${esc(r.container)}</small></td><td class="serial">${r.gpu_refs.map(esc).join('<br>')||'未识别设备约束'}</td><td>${allocationBadge(r.allocation_state||'unknown')}${!r.running&&r.start_block_reason?'<small class="danger-text">'+esc(r.start_block_reason)+'</small>':''}</td><td>${pill(r)}</td><td><button class="text-button" data-action="fleet-service" data-node="${esc(n.id)}" data-id="${esc(r.id)}" data-operation="${r.running?'stop':'start'}" ${!n.online||!(r.running?r.allow_stop:r.allow_start)||(!r.running&&r.can_start===false)?'disabled':''}>${r.running?'暂停服务':'启动服务'}</button></td></tr>`).join('')}</tbody></table></div>`);
+}
 function models(){
  const pools=fleetState.models||[];
  return heading('MODEL REPLICAS','模型与资源分配','','<button class="primary" data-action="fleet-replicas">部署已有模型副本</button>')+
  (pools.length?pools.map(m=>panel(m.name,m.id,`<div class="node-summary"><p>客户端 Model：<code>${esc(m.served_name)}</code> · ${m.replicas.filter(r=>r.state==='ready').length} / ${m.replicas.length} 副本就绪</p>${m.error?'<p class="danger-text">'+esc(m.error)+'</p>':''}<button class="secondary" data-action="fleet-replicas" data-id="${esc(m.name)}">增加副本并选择 GPU / MIG</button></div><div class="table-scroll"><table><thead><tr><th>服务器 / 容器</th><th>保留的设备绑定</th><th>资源配额</th><th>模型状态</th><th>操作</th></tr></thead><tbody>${m.replicas.map(r=>`<tr><td>${esc(nodeById(r.node_id)?.name||r.node_id)}<small>${esc(r.container)}</small></td><td class="serial">${r.gpu_refs.map(esc).join('<br>')||'未识别设备约束'}</td><td>${allocationBadge(r.allocation_state||(r.running?'allocated':'released'))}${!r.running&&r.start_block_reason?'<small class="danger-text">'+esc(r.start_block_reason)+'</small>':''}</td><td>${pill(r)}</td><td><button class="text-button" data-action="fleet-service" data-node="${esc(r.node_id)}" data-id="${esc(r.id)}" data-operation="${r.running?'stop':'start'}" ${!nodeById(r.node_id)?.online||!(r.running?r.allow_stop:r.allow_start)||(!r.running&&r.can_start===false)?'disabled':''}>${r.running?'暂停服务':'启动服务'}</button></td></tr>`).join('')}</tbody></table></div>`)).join(''):empty('尚未接入 Docker NIM','请先接入已有的 NIM 服务。'))+
+ workloadControls()+
  '<div class="notice">部署副本使用节点已有的镜像和模板。模型加载完成后才可调用。</div>'+
  '<button class="text-button" data-action="fleet-guide">接入已有 Docker NIM 的方法</button>';
 }
@@ -183,7 +189,7 @@ const relative = ts => !ts ? '尚未使用' : Date.now()/1000-ts < 60 ? '刚刚'
 const gb = n => n == null ? '—' : (n/1024**3).toFixed(1);
 const num = (n, digits=0) => n == null ? '—' : Number(n).toLocaleString(document.documentElement.lang,{maximumFractionDigits:digits});
 const statusNames={ready:'运行中',stopped:'已暂停',starting:'启动中',stopping:'停止中',running:'运行中',offline:'节点离线',error:'配置错误'};
-const pageNames={overview:'总览',resources:'GPU 资源',models:'模型与副本',nodes:'服务器节点',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南',security:'账号与安全',settings:'设置'};
+const pageNames={overview:'总览',resources:'GPU 资源',models:'模型与副本',nodes:'服务器节点',clients:'用户与 ComfyUI',keys:'API 密钥',activity:'调用与审计',connect:'接入指南',security:'账号与安全',settings:'设置',courses:'课程管理',video:'视频任务'};
 const actionNames={start:'启动服务',stop:'暂停服务',assign:'分配 GPU'};
 let fleetState={nodes:[],models:[]},selectedFleetNode='all',selectedGpus=new Set();
 let migState={available:false,gpus:[],error:null};
@@ -218,6 +224,64 @@ function showWorkspace(){
  $('#password-screen').hidden=true;$('#login-screen').hidden=true;$('#workspace').hidden=false;content.innerHTML='<div class="loading">正在读取总览…</div>';refresh()}
 function heading(_kicker,title,subtitle,actions=''){return `<div class="page-heading"><div><h1>${esc(title)}</h1>${subtitle?'<p>'+esc(subtitle)+'</p>':''}</div><div class="heading-actions">${actions}</div></div>`}
 function panel(title,_index,body,extra=''){return `<section class="panel"><div class="panel-head"><div class="panel-title"><h2>${esc(title)}</h2></div>${extra}</div>${body}</section>`}
+let videoStatus={enabled:false,jobs:[]};
+let courseState=null;
+
+function courseServices(){
+ return new Map([...allModels().map(m=>[m.id,m.name]),...(videoStatus.enabled?[['video:h3','ComfyUI · H3 视频生成']]:[])]);
+}
+function courses(){
+ if(!courseState)return heading('','课程管理','课程列表暂时无法加载','<button class="secondary" data-action="refresh">刷新</button>');
+ const services=courseServices();
+ const keysById=new Map(data.keys.map(k=>[k.id,k]));
+ const rows=courseState.courses.map(c=>{
+  const keys=c.key_ids.map(id=>keysById.get(id)).filter(Boolean);
+  const keyList=keys.map(k=>`<div><span data-no-i18n>${esc(k.name)}</span> <button class="text-button" data-action="rename-key" data-id="${esc(k.id)}">改别名</button></div>`).join('');
+  return `<tr><td data-no-i18n>${esc(c.name)}</td><td>${keyList||'—'}</td><td>${c.scopes.map(id=>tag(services.get(id)||id,'neutral')).join(' ')}</td><td>${tag(c.enabled?'上课中':'已下课',c.enabled?'':'neutral')}</td><td><button class="text-button" data-action="course-edit" data-id="${c.id}">编辑课程</button><button class="text-button" data-action="course-toggle" data-id="${c.id}">${c.enabled?'结束上课':'开始上课'}</button></td></tr>`;
+ }).join('');
+ const list=rows?`<div class="table-scroll"><table><thead><tr><th>班级 / 学科</th><th>API 密钥</th><th>开放服务</th><th>状态</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`:empty('还没有课程','添加课程并选择班级已有的 API Key。');
+ return heading('','课程管理','学生沿用原来的 Key。上课时开放选定服务，下课时停止接收新任务。','<button class="primary" data-action="course-edit">新建课程</button>')+panel('课程列表','',list);
+}
+function courseDialog(course){
+ const selectedKeys=new Set(course?.key_ids);
+ const selectedScopes=new Set(course?.scopes);
+ const services=courseServices();
+ const keys=data.keys.filter(k=>selectedKeys.has(k.id)||(!k.revoked&&k.expires>Date.now()/1000));
+ const checkbox=(name,id,label,selected)=>`<label class="checkbox"><input type="checkbox" name="${name}" value="${esc(id)}" ${selected.has(id)?'checked':''}><span data-no-i18n>${esc(label)}</span></label>`;
+ openModal(course?'编辑课程':'新建课程',`<form id="course-form"><label>班级 / 学科<input name="name" value="${esc(course?.name||'')}" maxlength="80" required></label><p>加入课程的 Key 只在相应课程开启时接收新任务。已有模型授权、有效期和配额仍然适用。</p><fieldset><legend>开放服务</legend>${[...services].map(([id,name])=>checkbox('scope',id,name,selectedScopes)).join('')||'<p>暂无可选服务</p>'}</fieldset><fieldset><legend>班级 API Key</legend>${keys.map(k=>checkbox('key_id',k.id,k.client_name+' · '+k.name+' · '+k.prefix,selectedKeys)).join('')||'<p>请先创建学生的 API Key。</p>'}</fieldset><p class="form-error"></p><button class="primary" type="submit">保存课程</button></form>`);
+ const form=$('#course-form');
+ form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{
+  const fields=new FormData(form);
+  const body={name:fields.get('name'),scopes:fields.getAll('scope'),key_ids:fields.getAll('key_id')};
+  if(!body.scopes.length||!body.key_ids.length)throw Error('请选择至少一个服务和一把班级 Key');
+  if(course)await api('/api/courses/'+course.id,{method:'PUT',body:JSON.stringify(body)});
+  else await post('/api/courses',body);
+  closeModal();await refresh();
+ })};
+}
+function renameKeyDialog(id){
+ const key=data.keys.find(k=>k.id===id);if(!key)return;
+ openModal('改密钥别名',`<form id="rename-key-form"><label>密钥别名<input name="name" value="${esc(key.name)}" maxlength="64" required></label><p>改名后可以继续使用原来的 Key。</p><p class="form-error"></p><button type="submit" class="primary">保存别名</button></form>`);
+ const form=$('#rename-key-form');
+ form.onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',form),async()=>{
+  const result=await api('/api/keys/'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({name:new FormData(form).get('name')})});
+  key.name=result.name;
+  closeModal();await refresh();
+ })};
+}
+function videoJobs(){
+ const labels={queued:'排队中',dispatching:'正在提交',running:'生成中',succeeded:'已完成',failed:'失败'};
+ const jobs=videoStatus.jobs;
+ const rows=jobs.map(job=>{
+  const progress=job.progress?.steps?`步骤 ${job.progress.step} / ${job.progress.steps}`:
+   job.queue_position?`队列第 ${job.queue_position} 位`:'—';
+  return `<tr><td><span class="serial">${esc(job.id)}</span></td><td data-no-i18n>${esc(job.client_name)}</td><td>${job.seconds} 秒</td><td>${esc(labels[job.status]||job.status)}</td><td>${esc(progress)}</td><td>${esc(job.error||'—')}</td></tr>`;
+ }).join('');
+ const body=jobs.length?`<div class="table-scroll"><table><thead><tr><th>任务 ID</th><th>用户</th><th>时长</th><th>状态</th><th>进度</th><th>说明</th></tr></thead><tbody>${rows}</tbody></table></div>`:
+  '<div class="node-summary"><p>还没有视频任务</p></div>';
+ return heading('','视频任务',videoStatus.enabled?'Kino 提交后按队列生成，成片由提交方下载。':'此服务器未配置视频工作流。','<button class="secondary" data-action="refresh">刷新</button>')+
+  panel('最近视频任务','',body)+'<a class="text-button" href="/guide/kino-video-api">查看 Kino 接口说明</a>';
+}
 function allModels(){return [...(fleetState.models||[]),...(data?.cluster.models||[])]}
 function modelById(id){return allModels().find(m=>m.id===id)}
 function gpuCard(g){
@@ -276,9 +340,9 @@ function clients(){
 function keys(){
  return heading('ACCESS MANAGEMENT','API 密钥','','<button class="primary" data-action="new-key">＋ 创建 API Key</button>')+
  `<div class="notice"><span>⚿</span><div>密钥只显示一次。撤销后会拒绝新请求，已开始的请求可能继续完成。</div></div>`+
- panel('访问密钥','01',data.keys.length?`<div class="table-scroll"><table><thead><tr><th>名称 / 密钥前缀</th><th>所属用户</th><th>可用模型</th><th>限制</th><th>有效期</th><th>状态</th><th>操作</th></tr></thead><tbody>${data.keys.map(k=>`<tr><td><strong>${esc(k.name)}</strong><small class="mono">${esc(k.prefix)}</small></td><td>${esc(k.client_name)}</td><td>${k.models.map(m=>tag(modelById(m)?.name||m,'neutral')).join(' ')}</td><td><span class="mono">${k.rpm} RPM</span><small>最多 ${k.concurrency} 个并发</small></td><td>${date(k.expires)}<small>最近使用：${relative(k.last_used)}</small></td><td>${k.revoked?tag('已撤销','danger'):k.expires<Date.now()/1000?tag('已过期','warning'):tag('有效')}</td><td><button class="text-button danger-text" data-action="revoke-key" data-id="${k.id}" ${k.revoked?'disabled':''}>撤销</button></td></tr>`).join('')}</tbody></table></div>`:empty('尚未发放 API Key','创建用户后，可为它分配模型权限并生成访问密钥。','⚿'));
+ panel('访问密钥','01',data.keys.length?`<div class="table-scroll"><table><thead><tr><th>名称 / 密钥前缀</th><th>所属用户</th><th>可用模型</th><th>限制</th><th>有效期</th><th>状态</th><th>操作</th></tr></thead><tbody>${data.keys.map(k=>`<tr><td><strong>${esc(k.name)}</strong><small class="mono">${esc(k.prefix)}</small></td><td>${esc(k.client_name)}</td><td>${k.models.map(m=>tag(modelById(m)?.name||m,'neutral')).join(' ')}</td><td><span class="mono">${k.rpm} RPM</span><small>最多 ${k.concurrency} 个并发</small></td><td>${date(k.expires)}<small>最近使用：${relative(k.last_used)}</small></td><td>${k.revoked?tag('已撤销','danger'):k.expires<Date.now()/1000?tag('已过期','warning'):tag('有效')}</td><td><button class="text-button" data-action="rename-key" data-id="${esc(k.id)}">改别名</button><button class="text-button danger-text" data-action="revoke-key" data-id="${k.id}" ${k.revoked?'disabled':''}>撤销</button></td></tr>`).join('')}</tbody></table></div>`:empty('尚未发放 API Key','创建用户后，可为它分配模型权限并生成访问密钥。','⚿'));
 }
-const auditNames={'admin.login':'管理员登录','client.created':'新建客户端','client.disabled':'停用客户端','key.created':'创建 API Key','key.revoked':'撤销 API Key','model.start':'启动模型','model.stop':'暂停模型','model.assign':'修改 GPU 分配','model.operation_failed':'模型操作失败'};
+const auditNames={'admin.login':'管理员登录','client.created':'新建客户端','client.disabled':'停用客户端','key.created':'创建 API Key','key.revoked':'撤销 API Key','key.renamed':'修改密钥别名','model.start':'启动模型','model.stop':'暂停模型','model.assign':'修改 GPU 分配','model.operation_failed':'模型操作失败'};
 function activity(){
  return heading('REQUEST OBSERVABILITY','调用与审计','只记录请求信息和管理操作。',tag('请求保留 30 天','neutral'))+
  panel('最近推理请求','01',logs.calls.length?`<div class="table-scroll"><table><thead><tr><th>时间</th><th>用户</th><th>模型</th><th>状态</th><th>耗时</th><th>Token / 输入 · 输出</th><th>说明</th></tr></thead><tbody>${logs.calls.map(r=>`<tr><td class="mono">${date(r.started)}</td><td><strong>${esc(r.client_name||'—')}</strong><small>${esc(r.key_name||'—')}</small></td><td>${esc(modelById(r.model)?.name||r.model)}</td><td>${r.finished?tag(String(r.status),r.status>=400?'danger':''):tag('推理中','warning')}</td><td class="mono">${r.latency_ms==null?'—':num(r.latency_ms)+' ms'}</td><td class="mono">${num(r.input_tokens)} / ${num(r.output_tokens)}</td><td>${r.stream?'SSE 流式':'标准响应'}${r.error?'<small>'+esc(r.error)+'</small>':''}</td></tr>`).join('')}</tbody></table></div>`:empty('还没有推理请求','客户端通过本网关调用模型后，请求记录会出现在这里。','≋'))+
@@ -306,12 +370,12 @@ function render(){
  $('#sample-time').textContent=sampleTime?'更新于 '+new Date(sampleTime*1000).toLocaleTimeString(document.documentElement.lang)+' · 每 10 秒刷新':'等待数据';
  if(page==='security'){renderSecurity();return}
  const warning=stale?'<div class="notice danger">⚠ '+esc(useFleet?'部分服务器离线。以下是上次数据，恢复在线后才能操作。':(data.cluster.errors.join('；')||'数据未更新，请检查集群连接。'))+'</div>':'';
- content.innerHTML=warning+({overview,resources,models,nodes,clients,keys,activity,connect,settings}[page])();
+ content.innerHTML=warning+({overview,resources,models,nodes,clients,keys,activity,connect,settings,courses,video:videoJobs}[page])();
 }
 async function refresh(){
  if(refreshing||!csrf||mustChangePassword)return;
  refreshing=true;
- try{const [o,l,m,f]=await Promise.all([api('/api/overview'),api('/api/calls'),api('/api/gpu-management'),api('/api/fleet')]);data=o;logs=l;migState=m;fleetState=f;if(!modal.open)render()}catch(e){if(csrf)toast(e.message==='请求失败'?'刷新失败，请重试。':e.message,true)}finally{refreshing=false}
+ try{const [o,l,m,f,v,c]=await Promise.all([api('/api/overview'),api('/api/calls'),api('/api/gpu-management'),api('/api/fleet'),api('/api/video/jobs').catch(()=>null),api('/api/courses').catch(()=>null)]);data=o;logs=l;migState=m;fleetState=f;if(v)videoStatus=v;courseState=c;if(!modal.open)render()}catch(e){if(csrf)toast(e.message==='请求失败'?'刷新失败，请重试。':e.message,true)}finally{refreshing=false}
 }
 function openModal(title,body){newKey='';$('#modal-content').innerHTML=`<div class="modal-header"><h2>${esc(title)}</h2><button class="close-modal" aria-label="关闭">×</button></div><div class="modal-body">${body}</div>`;if(!modal.open)modal.showModal();$('.close-modal',modal).onclick=()=>closeModal()}
 function closeModal(){modal.close();newKey='';$('#modal-content').innerHTML='';if(data)render()}
@@ -324,7 +388,7 @@ function newClient(){
 function newKeyDialog(clientId=''){
  const clients=data.clients.filter(c=>c.enabled);
  if(!clients.length){toast('请先创建一个用户');newClient();return}
- openModal('创建 API Key',`<form id="key-form"><label>所属用户<select name="client_id">${clients.map(c=>`<option value="${c.id}" ${c.id===clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>密钥名称<input name="name" maxlength="64" placeholder="例如：ComfyUI 本机访问" required></label><label>允许调用的模型</label>${allModels().map(m=>`<label class="checkbox"><input type="checkbox" name="models" value="${m.id}" checked>${esc(m.name)} ${pill(m)}</label>`).join('')}<div class="form-grid" style="margin-top:18px"><label>每分钟请求数<input type="number" name="rpm" min="1" max="600" value="30" required></label><label>最大并发<input type="number" name="concurrency" min="1" max="16" value="2" required></label></div><label>有效天数<input type="number" name="days" min="1" max="365" value="30" required></label><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">生成密钥</button></div></form>`);
+ openModal('创建 API Key',`<form id="key-form"><label>所属用户<select name="client_id">${clients.map(c=>`<option value="${c.id}" ${c.id===clientId?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label><label>密钥名称<input name="name" maxlength="64" placeholder="例如：ComfyUI 本机访问" required></label><label>允许调用的模型</label>${allModels().map(m=>`<label class="checkbox"><input type="checkbox" name="models" value="${m.id}" checked>${esc(m.name)} ${pill(m)}</label>`).join('')}${videoStatus.enabled?'<label class="checkbox"><input type="checkbox" name="models" value="video:h3">H3 视频生成</label>':''}<div class="form-grid" style="margin-top:18px"><label>每分钟请求数<input type="number" name="rpm" min="1" max="600" value="30" required></label><label>最大并发<input type="number" name="concurrency" min="1" max="16" value="2" required></label></div><label>有效天数<input type="number" name="days" min="1" max="365" value="30" required></label><p class="form-error"></p><div class="modal-footer"><button type="button" class="secondary" data-action="close">取消</button><button class="primary" type="submit">生成密钥</button></div></form>`);
  $('#key-form').onsubmit=e=>{e.preventDefault();busy($('button[type=submit]',e.target),async()=>{const f=new FormData(e.target);const result=await post('/api/keys',{client_id:f.get('client_id'),name:f.get('name'),models:f.getAll('models'),rpm:Number(f.get('rpm')),concurrency:Number(f.get('concurrency')),days:Number(f.get('days'))});openModal('密钥已生成',`<div class="notice warning">密钥只显示一次，请复制保存。</div><div class="key-secret" id="new-key-secret">${esc(result.api_key)}</div><label>Base URL<code style="display:block;padding:10px">${esc(location.origin+'/v1')}</code></label><div class="modal-footer"><button class="secondary" data-action="copy-key">复制密钥</button><button class="primary" data-action="close">我已保存</button></div>`);newKey=result.api_key;await refresh()})};
 }
 function confirmDialog(title,text,fn){openModal(title,`<p>${esc(text)}</p><p class="form-error"></p><div class="modal-footer"><button class="secondary" data-action="close">取消</button><button class="danger-button" id="confirm-action">确认操作</button></div>`);$('#confirm-action').onclick=e=>busy(e.target,async()=>{await fn();closeModal();await refresh();toast('操作已完成')})}
@@ -356,6 +420,13 @@ document.addEventListener('click',async e=>{
   else if(action==='refresh'){await refresh();toast('状态已刷新')}
   else if(action==='new-client')newClient();
   else if(action==='new-key')newKeyDialog(id);
+  else if(action==='rename-key')renameKeyDialog(id);
+  else if(action==='course-edit'&&courseState)courseDialog(courseState.courses.find(c=>c.id===id));
+  else if(action==='course-toggle'){
+   const course=courseState?.courses.find(c=>c.id===id);if(!course)return;
+   b.disabled=true;
+   try{await post('/api/courses/'+id+'/status',{enabled:!course.enabled});await refresh()}finally{b.disabled=false}
+  }
   else if(action==='assign')assignDialog(id);
   else if(action==='model-start'||action==='model-stop')await operation(id,action.split('-')[1]);
   else if(action==='revoke-key')confirmDialog('撤销 API Key','撤销后此密钥的新请求将被拒绝，已开始的请求可能继续完成。此操作不可恢复。',()=>post('/api/keys/'+id+'/revoke'));

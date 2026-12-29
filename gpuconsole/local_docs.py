@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 GUIDES = {
+    'kino-video-api': 'Kino 视频任务 API',
     'multi-node-model-pool': '服务器节点与模型接入',
     'mig-quantity-selector': 'MIG分区方案选择',
     'resource-allocation': '暂停释放GPU资源',

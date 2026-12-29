@@ -1,7 +1,48 @@
 'use strict';
 
 (() => {
- const copy = new Map(`GPU Harbor · 算力控制台|GPU Harbor · Console
+ const copy = new Map(`查看 Kino 接口说明|Kino API guide
+视频任务|Video jobs
+课程管理|Class sessions
+改别名|Rename
+改密钥别名|Rename API key
+密钥别名|Key alias
+保存别名|Save alias
+改名后可以继续使用原来的 Key。|The existing key still works after renaming.
+班级 API Key|Class API keys
+课程列表|Classes
+班级 / 学科|Class / subject
+开放服务|Enabled services
+学生 API Key|Student API keys
+新建课程|New class
+编辑课程|Edit class
+保存课程|Save class
+开始上课|Start class
+结束上课|End class
+上课中|In session
+已下课|Closed
+还没有课程|No classes yet
+课程列表暂时无法加载|Could not load classes
+添加课程并选择班级已有的 API Key。|Create a class and select existing class keys.
+学生沿用原来的 Key。上课时开放选定服务，下课时停止接收新任务。|Students keep their keys. Selected services accept new work while class is open.
+加入课程的 Key 只在相应课程开启时接收新任务。已有模型授权、有效期和配额仍然适用。|Class keys accept new work while an assigned class is open. Existing scopes, expiry, and limits still apply.
+请选择至少一个服务和一把班级 Key|Select at least one service and one class key.
+暂无可选服务|No services available
+请先创建学生的 API Key。|Create student API keys first.
+最近视频任务|Recent video jobs
+任务 ID|Job ID
+时长|Duration
+进度|Progress
+排队中|Queued
+正在提交|Submitting
+生成中|Rendering
+已完成|Complete
+失败|Failed
+还没有视频任务|No video jobs
+Kino 提交后按队列生成，成片由提交方下载。|Kino submits a job and downloads its video when ready.
+此服务器未配置视频工作流。|Video workflow is not configured on this server.
+H3 视频生成|H3 video generation
+GPU Harbor · 算力控制台|GPU Harbor · Console
 GPU 管理后台|GPU console
 登录|Sign in
 语言|Language
