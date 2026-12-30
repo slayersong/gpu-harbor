@@ -1,4 +1,4 @@
-"""Durable single-worker video queue backed by the existing Harbor database."""
+"""Durable video queue with one active job per ComfyUI worker."""
 
 import asyncio
 import contextlib
@@ -10,6 +10,7 @@ import os
 import re
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -20,14 +21,21 @@ from pydantic import BaseModel, Field, ValidationError
 log = logging.getLogger(__name__)
 SCOPE = 'video:h3'
 ACTIVE = ('dispatching', 'running')
-COMFY_URL = 'http://127.0.0.1:8188'
 LIVE_LIMIT = 100
 POLL_SECONDS = 2
+PRIMARY_WORKER = 'gpu0'
+MAX_SECONDS = 30
+
+
+@dataclass(frozen=True)
+class ComfyWorker:
+    port: int
+    output_root: Path
 
 
 class VideoRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
-    seconds: int = Field(strict=True, ge=2, le=15)
+    seconds: int = Field(strict=True, ge=2, le=MAX_SECONDS)
 
 
 class VideoQueue:
@@ -36,9 +44,15 @@ class VideoQueue:
         self.config_path = store.directory / 'video-h3.json'
         self.config = None
         self.progress = {}
+        self.workers = {}
         if self.config_path.is_file():
             self.config = json.loads(self.config_path.read_text(encoding='utf-8'))
-            self.output_root = Path(self.config['output_dir']).resolve(strict=True)
+            self.workers[PRIMARY_WORKER] = ComfyWorker(8188, Path(self.config['output_dir']).resolve(strict=True))
+            for worker_id, settings in self.config.get('additional_workers', {}).items():
+                port = int(settings['port'])
+                if worker_id in self.workers or not 1 <= port <= 65535 or any(w.port == port for w in self.workers.values()):
+                    raise ValueError(f'Invalid or duplicate ComfyUI worker: {worker_id}')
+                self.workers[worker_id] = ComfyWorker(port, Path(settings['output_dir']).resolve(strict=True))
             graph = self.config['workflow']
             for binding in ('prompt', 'frames', 'prefix'):
                 node, field = self.config['bindings'][binding]
@@ -55,9 +69,14 @@ class VideoQueue:
                 );
                 CREATE INDEX IF NOT EXISTS video_jobs_queue ON video_jobs(status, created, id);
                 CREATE INDEX IF NOT EXISTS video_jobs_key ON video_jobs(key_id, created);
-                CREATE UNIQUE INDEX IF NOT EXISTS video_single_active ON video_jobs((1))
-                    WHERE status IN ('dispatching','running');
             """)
+            db.execute('BEGIN IMMEDIATE')
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(video_jobs)')}
+            if 'worker_id' not in columns:
+                db.execute("ALTER TABLE video_jobs ADD COLUMN worker_id TEXT DEFAULT 'gpu0'")
+            db.execute('DROP INDEX IF EXISTS video_single_active')
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS video_one_active_per_worker ON video_jobs(worker_id)
+                          WHERE status IN ('dispatching','running')""")
 
     @property
     def enabled(self):
@@ -65,6 +84,8 @@ class VideoQueue:
 
     def public(self, row):
         job = {k: row[k] for k in ('id','status','seconds','created','started','finished','error')}
+        if row['status'] != 'queued':
+            job['worker_id'] = row.get('worker_id')
         if row['status'] == 'queued':
             job['queue_position'] = self.store.rows(
                 """SELECT COUNT(*) + 1 position FROM video_jobs WHERE status='queued'
@@ -112,18 +133,20 @@ class VideoQueue:
             raise HTTPException(404, 'Video job not found')
         return rows[0]
 
-    def claim(self):
+    def claim(self, worker_id=PRIMARY_WORKER):
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute("SELECT 1 FROM video_jobs WHERE status IN ('dispatching','running')").fetchone():
+            if db.execute("SELECT 1 FROM video_jobs WHERE status IN ('dispatching','running') AND worker_id=?",
+                          (worker_id,)).fetchone():
                 return None
             row = db.execute("""SELECT * FROM video_jobs WHERE status='queued'
                                 ORDER BY created,id LIMIT 1""").fetchone()
             if not row:
                 return None
             now = time.time()
-            db.execute("UPDATE video_jobs SET status='dispatching',started=?,seen=? WHERE id=?",(now,now,row['id']))
-            return {**dict(row),'status':'dispatching','started':now,'seen':now}
+            db.execute("UPDATE video_jobs SET status='dispatching',started=?,seen=?,worker_id=? WHERE id=?",
+                       (now,now,worker_id,row['id']))
+            return {**dict(row),'status':'dispatching','started':now,'seen':now,'worker_id':worker_id}
 
     def build(self, row):
         graph = copy.deepcopy(self.config['workflow'])
@@ -155,9 +178,12 @@ class VideoQueue:
             return
         self.store.execute("UPDATE video_jobs SET status='running',seen=? WHERE id=?",(time.time(),row['id']))
 
-    def resolve_output(self, relative):
-        path = (self.output_root / relative).resolve()
-        if not path.is_relative_to(self.output_root) or not path.is_file():
+    def resolve_output(self, relative, worker_id=PRIMARY_WORKER):
+        worker = self.workers.get(worker_id)
+        if worker is None:
+            raise FileNotFoundError('Video worker output directory unavailable')
+        path = (worker.output_root / relative).resolve()
+        if not path.is_relative_to(worker.output_root) or not path.is_file():
             raise FileNotFoundError('Video output missing')
         return path
 
@@ -176,7 +202,7 @@ class VideoQueue:
         for name in sorted(matches,key=lambda x:not x.endswith('-audio.mp4')):
             relative = 'harbor_videos/' + name
             try:
-                self.resolve_output(relative)
+                self.resolve_output(relative, row['worker_id'])
                 return relative
             except FileNotFoundError:
                 continue
@@ -188,8 +214,9 @@ class VideoQueue:
                            ('succeeded' if output else 'failed',time.time(),output,error,job_id))
         self.progress.pop(job_id,None)
 
-    async def tick(self, http):
-        active = self.store.rows("SELECT * FROM video_jobs WHERE status IN ('dispatching','running')")
+    async def tick(self, http, worker_id=PRIMARY_WORKER):
+        active = self.store.rows("SELECT * FROM video_jobs WHERE status IN ('dispatching','running') AND worker_id=?",
+                                 (worker_id,))
         if active:
             row = active[0]
             history = (await self.read(http,'/history/'+row['id'])).get(row['id'])
@@ -209,24 +236,25 @@ class VideoQueue:
             return
         queue = await self.read(http,'/queue')
         if not queue['queue_running'] and not queue['queue_pending']:
-            if row := self.claim():
+            if row := self.claim(worker_id):
                 await self.dispatch(http,row)
 
-    async def listen_progress(self):
+    async def listen_progress(self, worker_id, worker):
         try:
             from websockets.asyncio.client import connect
         except ImportError:
             return
         while True:
             try:
-                async with connect('ws://127.0.0.1:8188/ws?clientId=harbor-video',open_timeout=5,max_size=1024*1024,proxy=None) as ws:
+                async with connect(f'ws://127.0.0.1:{worker.port}/ws?clientId=harbor-video',open_timeout=5,max_size=1024*1024,proxy=None) as ws:
                     async for message in ws:
                         if not isinstance(message,str):
                             continue
                         event = json.loads(message)
                         data = event.get('data',{})
                         job_id = data.get('prompt_id')
-                        if not job_id or not self.store.rows("SELECT 1 FROM video_jobs WHERE id=? AND finished IS NULL",(job_id,)):
+                        if not job_id or not self.store.rows("SELECT 1 FROM video_jobs WHERE id=? AND worker_id=? AND finished IS NULL",
+                                                             (job_id,worker_id)):
                             continue
                         if event.get('type')=='progress' and data.get('max',0)>0:
                             self.progress[job_id] = {'node':str(data.get('node') or ''),'step':data['value'],'steps':data['max']}
@@ -238,18 +266,21 @@ class VideoQueue:
                 log.debug('ComfyUI progress connection: %s',type(exc).__name__)
                 await asyncio.sleep(3)
 
-    async def run(self):
-        async with httpx.AsyncClient(base_url=COMFY_URL,timeout=8,trust_env=False) as http:
+    async def run(self, worker_id, worker):
+        async with httpx.AsyncClient(base_url=f'http://127.0.0.1:{worker.port}',timeout=8,trust_env=False) as http:
             while True:
                 try:
-                    await self.tick(http)
+                    await self.tick(http, worker_id)
                 except Exception as exc:
-                    log.warning('ComfyUI video queue will retry polling: %s',type(exc).__name__)
+                    log.warning('ComfyUI worker %s will retry polling: %s',worker_id,type(exc).__name__)
                 await asyncio.sleep(POLL_SECONDS)
 
     @contextlib.asynccontextmanager
     async def worker(self):
-        tasks = [asyncio.create_task(self.run()),asyncio.create_task(self.listen_progress())] if self.enabled else []
+        tasks = []
+        for worker_id, worker in self.workers.items():
+            tasks.append(asyncio.create_task(self.run(worker_id, worker)))
+            tasks.append(asyncio.create_task(self.listen_progress(worker_id, worker)))
         try:
             yield
         finally:
@@ -276,7 +307,7 @@ def register_video(app, queue, api_key, admin, course_scopes):
         try:
             parsed = VideoRequest.model_validate_json(body)
         except ValidationError as exc:
-            raise HTTPException(422, 'Provide a prompt and a duration of 2 to 15 seconds') from exc
+            raise HTTPException(422, f'Provide a prompt and a duration of 2 to {MAX_SECONDS} seconds') from exc
         if SCOPE not in course_scopes(key['id'], json.loads(key['models'])):
             raise HTTPException(403, '当前课程未开放 H3 视频生成')
         return queue.submit(key,parsed,request.headers.get('Idempotency-Key'))
@@ -293,7 +324,7 @@ def register_video(app, queue, api_key, admin, course_scopes):
         if not queue.enabled:
             raise HTTPException(503,'Video worker is not configured')
         try:
-            path = queue.resolve_output(row['output_file'])
+            path = queue.resolve_output(row['output_file'], row['worker_id'])
         except FileNotFoundError as exc:
             raise HTTPException(404,'Video file missing') from exc
         return FileResponse(path,media_type='video/mp4',filename=str(job_id)+'.mp4',headers={'Cache-Control':'private, no-store'})

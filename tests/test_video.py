@@ -12,7 +12,7 @@ from test_console import FakeCluster
 def test_course_stops_new_video_but_preserves_existing_jobs(tmp_path, monkeypatch):
     _, store, clients = prepare(tmp_path)
 
-    async def no_worker(self):
+    async def no_worker(self, worker_id, worker):
         return
 
     monkeypatch.setattr(VideoQueue, 'run', no_worker)
@@ -81,9 +81,58 @@ def test_queue_dispatches_one_at_a_time_and_keeps_uuid(tmp_path):
     assert queue.claim()['id']==b['id']
 
 
+def test_two_workers_resume_tasks_and_use_separate_output_directories(tmp_path):
+    _, store, clients = prepare(tmp_path)
+    primary, secondary = clients
+    queue = VideoQueue(store)
+    first = queue.submit(primary[0], VideoRequest(prompt='first', seconds=20), None)
+    assert queue.claim()['id'] == first['id']
+
+    second_output = tmp_path / 'second-output'
+    second_output.mkdir()
+    settings = tmp_path / 'video-h3.json'
+    config = json.loads(settings.read_text())
+    config['additional_workers'] = {'gpu1': {'port': 8189, 'output_dir': str(second_output)}}
+    settings.write_text(json.dumps(config))
+    queue = VideoQueue(store)
+
+    second = queue.submit(secondary[0], VideoRequest(prompt='second', seconds=20), None)
+    third = queue.submit(secondary[0], VideoRequest(prompt='third', seconds=20), None)
+    assert queue.claim() is None
+    assert queue.claim('gpu1')['id'] == second['id']
+    assert queue.claim('gpu1') is None
+    second_row = queue.owned(second['id'], secondary[0]['client_id'])
+    assert queue.build(second_row)['prompt']['1']['inputs']['frames'] == 481
+
+    output_dir = second_output / 'harbor_videos'
+    output_dir.mkdir()
+    filename = second['id'] + '_00001.mp4'
+    (output_dir / filename).write_bytes(b'example')
+
+    def comfy(request):
+        assert request.url.path == '/history/' + second['id']
+        return httpx.Response(200, json={second['id']: {
+            'status': {'status_str': 'success'},
+            'outputs': {'364': {'videos': [{'filename': filename, 'subfolder': 'harbor_videos', 'type': 'output'}]}},
+        }})
+
+    async def poll_after_restart():
+        restored = VideoQueue(store)
+        async with httpx.AsyncClient(base_url='http://test', transport=httpx.MockTransport(comfy)) as client:
+            await restored.tick(client, 'gpu1')
+
+    asyncio.run(poll_after_restart())
+    completed = queue.owned(second['id'], secondary[0]['client_id'])
+    assert completed['status'] == 'succeeded'
+    assert completed['worker_id'] == 'gpu1'
+    assert queue.resolve_output(completed['output_file'], completed['worker_id']) == output_dir / filename
+    assert queue.claim() is None
+    assert queue.claim('gpu1')['id'] == third['id']
+
+
 def test_video_status_and_download_require_job_owner(tmp_path,monkeypatch):
     output,_,clients = prepare(tmp_path)
-    async def no_worker(self):
+    async def no_worker(self, worker_id, worker):
         return
     monkeypatch.setattr(VideoQueue,'run',no_worker)
     monkeypatch.setattr(VideoQueue,'listen_progress',no_worker)
