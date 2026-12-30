@@ -7,6 +7,10 @@ description: 通过SSH维护Ubuntu多GPU节点、HAMi/K8s、Docker NIM接入、�
 
 完成用户授权的部署、恢复或排障，验证实际 GPU 工作负载与浏览器数据。保留现有业务、集群和代码，不收集密码、私钥、kubeconfig 或服务账号令牌。
 
+## horde 当前部署与 HAMi 依赖
+
+接手 horde、确认 GPU Harbor/Kino/ComfyUI/NIM 运行方式，或判断能否停用 HAMi 时，先读 [references/current-deployment.md](references/current-deployment.md)。先区分宿主机 Docker 与 Kubernetes 两条 GPU 路径，再查看实时状态。历史验收记录和已安装的 Helm release 不能证明 GPU 共享当前可用。
+
 ## 暂停释放资源（v0.4.1优先）
 
 暂停后配额释放、启动冲突或实际显存/绑定显示，先读 [references/resource-allocation.md](references/resource-allocation.md)。不再把已停止容器的GPU绑定当作占有资源。
@@ -51,7 +55,9 @@ MIG权限、当前布局与目标方案先读下述参考的“当前MIG授权�
 6. Pod Ready、网页 200、库存正确、监控有真实数据分别验证。新 DCGM 使用 ratio/bytes 时，必要的兼容规则应换算成 WebUI 需要的百分比/MiB，不能伪造缺失数据为 0。
 7. 本次 WebUI 使用本机 SSH 隧道访问。其他访问方式按用户意图配置，说明实际暴露范围；不因为装了隧道就声称所有集群入口受到 SSH 保护。
 
-## 完成标准
+## HAMi 软件共享验收标准
+
+仅在部署或验证 HAMi 软件共享时执行以下验收。日常接手和只读排查按当前部署参考核对。
 
 - 指定 context 节点 Ready，HAMi 容器 Ready，Helm deployed。
 - 两个 Pod 分配到同一物理 GPU UUID，各看到示例配置的 2048 MiB。
